@@ -1,0 +1,27 @@
+[project]
+name = "radar"
+version = "0.1.0"
+description = "Relevance scanner — filters content sources down to what's useful for one reader."
+authors = [
+    { name = "karthik", email = "karthik@heroic.us" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "typer>=0.15",
+    "pydantic>=2.9",
+    "pydantic-settings[toml]>=2.6",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+radar = "radar.cli:app"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "respx>=0.21",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"

@@ -1,0 +1,43 @@
+# radar — non-secret configuration, checked into git.
+# See _docs/prds/radar/PRD.md §5.3. Secrets (OPENROUTER_API_KEY,
+# NVIDIA_API_KEY) live in the repo-root .env, not here.
+
+[radar]
+score_threshold = 50
+story_limit = 3
+
+
+[sources.hackernews]
+enabled = true
+backend = "algolia"      # "algolia" | "rss"
+base_url = "https://hn.algolia.com/api/v1"
+
+
+[llm]
+# Providers are tried in this order. Models within each provider are also
+# tried in order before falling through to the next provider (§5.2).
+provider_order = ["nvidia", "openrouter"]
+
+
+[llm.nvidia]
+base_url = "https://integrate.api.nvidia.com/v1"
+
+# NVIDIA has no discoverable free-tier catalog (§5.2) — manually curated,
+# tried in order. All exhausted -> falls to openrouter below.
+models = [
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "nvidia/nemotron-3-super-120b-a12b",
+    "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "moonshotai/kimi-k3",
+    "google/gemma-4-31b-it",
+]
+
+
+[llm.openrouter]
+base_url = "https://openrouter.ai/api/v1"
+
+# Tried first, then supplemented by OpenRouter's live free-model catalog
+# (sorted by context length, §5.2) as further fallback candidates.
+models = [
+    "deepseek/deepseek-v4-flash-0731:free",
+]
