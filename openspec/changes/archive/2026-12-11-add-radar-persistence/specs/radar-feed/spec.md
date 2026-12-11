@@ -1,3 +1,6 @@
+## Purpose
+Read-side access to stored evaluations: the `radar feed` command, read-time threshold filtering, and the markdown report exported from the stored feed.
+
 ## ADDED Requirements
 
 ### Requirement: Feed command lists stored stories
