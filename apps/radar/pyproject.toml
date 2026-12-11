@@ -9,7 +9,7 @@ requires-python = ">=3.14"
 dependencies = [
     "typer>=0.15",
     "pydantic>=2.9",
-    "pydantic-settings[toml]>=2.6",
+    "pydantic-settings[toml]>=2.16.4",
     "httpx>=0.27",
 ]
 
