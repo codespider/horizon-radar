@@ -24,3 +24,8 @@
 
 - [x] 4.1 Update `README.md` (and the radar app docs if present) for `radar feed`, the db location, and the changed report semantics; verify the documented commands run as written against a temp db
 - [x] 4.2 Run a manual end-to-end check: scan twice against mocked/live-free sources and confirm the second run reports skips, makes no LLM calls for stored stories, and `radar feed --threshold 0` lists all stored rows
+
+## 5. Lazy OpenRouter free-model check
+
+- [x] 5.1 Wrap the OpenRouter provider so the curated-model free check runs before its first call, and replace the stale curated model in `settings.toml` with `meta/muse-ember-1.1:free`; verify tests: a stale model does not block a scan NVIDIA handles (zero OpenRouter calls), and it still exits 1 with no OpenRouter call when the chain falls through or OpenRouter is the only provider
+- [x] 5.2 Run a live `scan` twice and `feed` against a temp db; verify the second scan reports all stories skipped and `feed` lists the stored rows

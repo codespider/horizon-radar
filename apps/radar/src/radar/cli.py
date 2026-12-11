@@ -1,5 +1,6 @@
 import logging
 import sqlite3
+from collections.abc import Callable
 from datetime import date
 
 import httpx
@@ -29,9 +30,25 @@ def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
     return stories
 
 
+class _FreeCheckedProvider:
+    """Runs a check once, before the wrapped provider's first call."""
+
+    def __init__(self, inner: LLMProvider, check: Callable[[], None]) -> None:
+        self._inner = inner
+        self._check = check
+        self._checked = False
+        self.name = inner.name
+
+    def chat_completion(self, model_id: str, system_prompt: str, user_content: str) -> str:
+        if not self._checked:
+            self._check()  # raises typer.Exit(1) if a curated model is no longer free
+            self._checked = True
+        return self._inner.chat_completion(model_id, system_prompt, user_content)
+
+
 def _build_candidates(
     settings: Settings,
-    openrouter: OpenRouterClient,
+    openrouter: LLMProvider,
     nvidia: NvidiaClient,
     openrouter_free_models: list[ModelInfo],
 ) -> list[tuple[LLMProvider, str]]:
@@ -95,17 +112,20 @@ def _scan(settings: Settings, store: Store) -> None:
         )
 
         # OpenRouter's free catalog is volatile enough that a model can go
-        # paid without warning (§5.2) — verify it up front regardless of
-        # provider order, since using it anywhere risks a silent charge.
-        # Fetched once and reused for both the check and fallback candidates.
+        # paid without warning (§5.2). The catalog is fetched once up front
+        # (free, and needed for fallback candidates), but the curated-model
+        # check runs lazily, just before the first OpenRouter call, so a
+        # stale entry doesn't block scans that NVIDIA fully handles. Any
+        # OpenRouter use still fails fast before a call that could charge.
         openrouter_enabled = "openrouter" in settings.llm.provider_order
         openrouter_free_models = openrouter.list_free_models() if openrouter_enabled else []
-        if openrouter_enabled:
-            _check_openrouter_models_are_free(settings, openrouter_free_models)
+        guarded_openrouter = _FreeCheckedProvider(
+            openrouter, lambda: _check_openrouter_models_are_free(settings, openrouter_free_models)
+        )
 
         system_prompt = settings.prompt_path.read_text()
         stories = _fetch_stories(settings, client)
-        candidates = _build_candidates(settings, openrouter, nvidia, openrouter_free_models)
+        candidates = _build_candidates(settings, guarded_openrouter, nvidia, openrouter_free_models)
 
         scored: list[ScoredStory] = []
         skipped = 0

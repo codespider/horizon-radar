@@ -106,12 +106,54 @@ def test_scan_fails_fast_when_openrouter_model_not_free(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli_module, "get_settings", lambda: _settings(tmp_path, openrouter_model_id="not-free/model")
     )
-    respx.get(MODELS_URL).mock(return_value=httpx.Response(200, json=FREE_MODELS_RESPONSE))
+    _mock_hn(_hit("1", "Story"))
+    chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
 
     result = runner.invoke(app, ["scan"])
 
     assert result.exit_code == 1
     assert "not in the current free catalog" in result.output
+    assert chat.call_count == 0  # fails before any OpenRouter call that could charge
+
+
+@respx.mock
+def test_stale_openrouter_model_does_not_block_scan_handled_by_nvidia(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli_module,
+        "get_settings",
+        lambda: _settings(
+            tmp_path, providers=["nvidia", "openrouter"], openrouter_model_id="not-free/model"
+        ),
+    )
+    _mock_hn(_hit("1", "Story"))
+    nvidia = respx.post(NVIDIA_CHAT_URL).mock(return_value=_chat(90))
+    openrouter_chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.output
+    assert nvidia.call_count == 1
+    assert openrouter_chat.call_count == 0
+
+
+@respx.mock
+def test_stale_openrouter_model_fails_fast_when_chain_falls_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli_module,
+        "get_settings",
+        lambda: _settings(
+            tmp_path, providers=["nvidia", "openrouter"], openrouter_model_id="not-free/model"
+        ),
+    )
+    _mock_hn(_hit("1", "Story"))
+    respx.post(NVIDIA_CHAT_URL).mock(return_value=httpx.Response(500))
+    openrouter_chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 1
+    assert "not in the current free catalog" in result.output
+    assert openrouter_chat.call_count == 0
 
 
 @respx.mock

@@ -102,6 +102,8 @@ No explicit `CREATE INDEX`. SQLite auto-creates indexes from the unique constrai
 
 10. **Corrupt DB fails loudly.** `Store.open` lets `sqlite3.DatabaseError` propagate after the first schema statement; the CLI catches it, prints a red message naming the path, exits 1. We never delete or recreate the file.
 
+11. **Lazy OpenRouter free-model check.** `cli.py` wraps the OpenRouter client in `_FreeCheckedProvider`, which runs the existing stale-model check once before the first `chat_completion` and raises `typer.Exit(1)` if it fails. The catalog fetch stays up front (free, needed for fallback candidates). Alternative (drop stale curated models and continue) rejected: it would hide a model that went paid; failing before any OpenRouter call keeps the v1 no-silent-charge guarantee.
+
 ## Risks / Trade-offs
 
 - [Stale scores after prompt/threshold changes] → intentional; rescore is a later PRD. Threshold is a read filter.
