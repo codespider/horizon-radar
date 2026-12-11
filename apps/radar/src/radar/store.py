@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Self
 
 from pydantic import BaseModel
 
@@ -60,7 +61,7 @@ class Store:
         self._user_id = user_id
 
     @classmethod
-    def open(cls, path: Path) -> Store:
+    def open(cls, path: Path) -> Self:
         """Open (creating if missing) the database. A corrupt file raises
         sqlite3.DatabaseError and is never recreated."""
         path.parent.mkdir(parents=True, exist_ok=True)
