@@ -158,10 +158,17 @@ def _scan(settings: Settings, store: Store) -> None:
         path = write_report([row.scored for row in feed], settings.output_dir, date.today())
 
         models_used = sorted({f"{item.provider}:{item.model}" for item in scored})
-        typer.echo(f"Scored {len(scored)}/{attempted} stories, {len(feed)} useful.")
+        if attempted:
+            typer.echo(f"Scored {len(scored)}/{attempted} stories, {len(feed)} useful.")
+        else:
+            typer.echo(f"No new stories to score, {len(feed)} useful in feed.")
         typer.echo(f"Skipped {skipped} already scored.")
         typer.echo(f"Models used: {', '.join(models_used) or 'none'}")
         typer.echo(f"Wrote {path}")
+
+
+def _dash(value: object) -> str:
+    return "-" if value is None else str(value)
 
 
 @app.command()
@@ -183,9 +190,10 @@ def feed(
         item = row.scored
         story = item.story
         typer.echo(f"{item.score.score}  {story.title}")
-        typer.echo(f"    url: {story.url}")
+        typer.echo(f"    url: {_dash(story.url)}")
         typer.echo(
-            f"    source: {story.source} | points: {story.points} | comments: {story.comments}"
+            f"    source: {story.source} | points: {_dash(story.points)} | "
+            f"comments: {_dash(story.comments)}"
         )
         typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at}")
     if not rows:

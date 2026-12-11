@@ -1,10 +1,11 @@
 import httpx
 import pytest
-import radar.cli as cli_module
 import respx
+from typer.testing import CliRunner
+
+import radar.cli as cli_module
 from radar.cli import app
 from radar.settings import Settings
-from typer.testing import CliRunner
 
 runner = CliRunner()
 
@@ -290,6 +291,8 @@ def test_rescan_skips_stored_stories_and_report_keeps_earlier_ones(tmp_path, mon
     third = runner.invoke(app, ["scan"])
     assert third.exit_code == 0, third.output
     assert chat.call_count == 0
+    assert "No new stories to score, 2 useful in feed." in third.output
+    assert "Scored 0/0" not in third.output
     content = next((tmp_path / "output").glob("news_*.md")).read_text()
     assert "Old story renamed" in content and "New story" in content
 
@@ -350,7 +353,10 @@ def test_scan_skips_story_with_blank_external_id_without_calling_llm(tmp_path, m
 def test_feed_reads_store_without_network_and_honours_threshold(tmp_path, monkeypatch):
     monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
 
-    _mock_hn(_hit("1", "High"), _hit("2", "Mid"), _hit("3", "Low"))
+    high = _hit("1", "High")
+    high.update(url=None)
+    del high["num_comments"]  # Ask HN-style: no url, no comment count
+    _mock_hn(high, _hit("2", "Mid"), _hit("3", "Low"))
     respx.post(CHAT_URL).mock(side_effect=[_chat(95), _chat(60), _chat(10)])
     assert runner.invoke(app, ["scan"]).exit_code == 0
     report = next((tmp_path / "output").glob("news_*.md"))
@@ -362,6 +368,8 @@ def test_feed_reads_store_without_network_and_honours_threshold(tmp_path, monkey
     assert "High" in result.output
     assert "Mid" not in result.output
     assert "openrouter:free/model-a:free" in result.output
+    assert "None" not in result.output  # missing url/comments render as "-"
+    assert "comments: -" in result.output
     assert not report.exists()  # feed does not write the markdown file
 
     lowered = runner.invoke(app, ["feed", "--threshold", "50"])
