@@ -1,6 +1,5 @@
 import httpx
 import pytest
-
 import radar.cli as cli_module
 import respx
 from radar.cli import app
