@@ -1,7 +1,6 @@
 import httpx
 import pytest
 import respx
-
 from radar.nvidia import NvidiaClient
 from radar.providers import ProviderError
 
@@ -27,9 +26,8 @@ def test_chat_completion_returns_content():
 def test_chat_completion_rate_limit_is_retryable():
     respx.post(CHAT_URL).mock(return_value=httpx.Response(429))
 
-    with httpx.Client() as client:
-        with pytest.raises(ProviderError) as exc_info:
-            NvidiaClient(client, "key").chat_completion("m", "system", "user")
+    with httpx.Client() as client, pytest.raises(ProviderError) as exc_info:
+        NvidiaClient(client, "key").chat_completion("m", "system", "user")
 
     assert exc_info.value.retryable is True
 
@@ -38,8 +36,7 @@ def test_chat_completion_rate_limit_is_retryable():
 def test_chat_completion_bad_request_is_not_retryable():
     respx.post(CHAT_URL).mock(return_value=httpx.Response(400, text="bad request"))
 
-    with httpx.Client() as client:
-        with pytest.raises(ProviderError) as exc_info:
-            NvidiaClient(client, "key").chat_completion("m", "system", "user")
+    with httpx.Client() as client, pytest.raises(ProviderError) as exc_info:
+        NvidiaClient(client, "key").chat_completion("m", "system", "user")
 
     assert exc_info.value.retryable is False

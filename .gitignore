@@ -225,3 +225,6 @@ apps/radar/config/prompt.md
 
 # Local MCP server config (machine-specific, e.g. PyCharm's local port)
 .mcp.json
+
+# Local security scanner binaries and downloads
+.tools/
