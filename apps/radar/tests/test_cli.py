@@ -1,11 +1,10 @@
 import httpx
 import pytest
-import respx
-from typer.testing import CliRunner
-
 import radar.cli as cli_module
+import respx
 from radar.cli import app
 from radar.settings import Settings
+from typer.testing import CliRunner
 
 runner = CliRunner()
 

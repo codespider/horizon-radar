@@ -1,7 +1,6 @@
 import httpx
 import pytest
 import respx
-
 from radar.nvidia import NvidiaClient
 from radar.providers import ProviderError
 

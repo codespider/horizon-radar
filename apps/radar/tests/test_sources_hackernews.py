@@ -1,6 +1,5 @@
 import httpx
 import respx
-
 from radar.sources.hackernews import HackerNewsSource
 
 ALGOLIA_URL = "https://hn.algolia.com/api/v1/search"

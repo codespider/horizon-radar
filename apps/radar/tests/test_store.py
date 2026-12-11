@@ -1,7 +1,6 @@
 import sqlite3
 
 import pytest
-
 from radar.models import RelevanceScore, ScoredStory, Story
 from radar.store import Store
 
