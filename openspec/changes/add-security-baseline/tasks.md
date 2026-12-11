@@ -4,11 +4,11 @@
 
 - [ ] 1.1 Add `.gitleaks.toml` that extends the default ruleset, adds `sk-or-v1-[A-Za-z0-9]{20,}` and `nvapi-[A-Za-z0-9_-]{20,}`, allowlists `.env.example`, and verify `gitleaks detect --no-git --redact` exits 0 on the current tree and exits non-zero when a throwaway file contains `sk-or-v1-` plus 20 alphanumerics
 - [ ] 1.2 Replace the `.env` gitignore line with `.env`, `.env.*`, and `!.env.example`, and remove `.envrc`; verify `git check-ignore -v .env.local .env.bak` matches and `git check-ignore .env.example .envrc` does not
-- [ ] 1.3 Add `just secrets` running the same no-git gitleaks command CI runs, and verify `just --list` shows it and `just secrets` exits 0
+- [x] 1.3 Add `just secrets` running the same full-history gitleaks command CI runs, and verify `just --list` shows it and `just secrets` exits 0
 
 ## 2. Dependency audit
 
-- [ ] 2.1 Add `just audit` running `uv lock --check` then `uv audit --frozen` (dev group included, no `--no-dev`), and verify `just audit` exits 0 against the current lock
+- [x] 2.1 Add `just audit` running `uv lock --check` then `uv audit --frozen` (dev group included, no `--no-dev`), and verify `just audit` exits 0 against the current lock
 - [ ] 2.2 Confirm a drifted lock fails: copy `uv.lock`, change a pinned version, run `uv lock --check`, and verify it exits non-zero; restore the lock afterward
 
 ## 3. Static analysis

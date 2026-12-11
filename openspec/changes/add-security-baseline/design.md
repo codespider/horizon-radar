@@ -32,7 +32,7 @@ See `proposal.md` for why. Requirements are in `specs/`. Today `cli.py` builds `
 
 7. **Dependabot, not Renovate.** The remote is already GitHub. `.github/dependabot.yml` covers `uv` and `github-actions`, grouped. GitHub secret scanning / push protection is a repo setting, not a file; the workflow does not pretend to enable it. `SECURITY.md` points at GitHub private vulnerability reporting. No new mailbox.
 
-8. **`just` recipes call the same commands CI calls.** `just audit` is `uv lock --check` then `uv audit --frozen`. `just secrets` is the gitleaks working-tree scan. CI does not shell out to `just`, so a recipe typo cannot silently skip a check.
+8. **`just` recipes call the same commands CI calls.** `just audit` is `uv lock --check` then `uv audit --frozen`. `just secrets` runs the full-history gitleaks scan used by CI. CI does not shell out to `just`, so a recipe typo cannot silently skip a check.
 
 ## Risks / Trade-offs
 

@@ -39,4 +39,5 @@ Non-secret config (which sources/providers/models, score threshold, story limit)
 just lock     # re-resolve dependencies, update uv.lock
 just build    # build distributions for every workspace member
 just clean    # remove build artifacts and the workspace virtualenv
+just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zizmor)
 ```
