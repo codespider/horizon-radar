@@ -37,7 +37,7 @@ def evaluate_story(
             except (ValidationError, ValueError):
                 continue
 
-            return ScoredStory(story=story, score=score, model_used=f"{client.name}:{model_id}")
+            return ScoredStory(story=story, score=score, provider=client.name, model=model_id)
 
         logger.warning(
             "candidate %s:%s failed for story %s, trying next", client.name, model_id, story.external_id

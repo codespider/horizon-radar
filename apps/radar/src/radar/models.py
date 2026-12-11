@@ -19,4 +19,5 @@ class RelevanceScore(BaseModel):
 class ScoredStory(BaseModel):
     story: Story
     score: RelevanceScore
-    model_used: str
+    provider: str
+    model: str

@@ -79,9 +79,10 @@ class Settings(BaseSettings):
     sources: SourcesConfig
     llm: LLMConfig
 
-    # These two intentionally keep code defaults — see config/settings.toml's
+    # These intentionally keep code defaults — see config/settings.toml's
     # comment on why they're not meant to live there.
     output_dir: Path = Path("output")
+    db_path: Path = Path("data/radar.sqlite")
     prompt_path: Path = DEFAULT_PROMPT_PATH
 
     @classmethod

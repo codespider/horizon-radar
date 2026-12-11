@@ -1,3 +1,5 @@
+import logging
+import sqlite3
 from datetime import date
 
 import httpx
@@ -10,9 +12,12 @@ from radar.openrouter import ModelInfo, OpenRouterClient
 from radar.providers import LLMProvider
 from radar.settings import Settings, get_settings
 from radar.sources.hackernews import HackerNewsSource
+from radar.store import Store, has_usable_external_id
 from radar.writer import write_report
 
 app = typer.Typer()
+
+logger = logging.getLogger(__name__)
 
 
 def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
@@ -58,10 +63,29 @@ def _check_openrouter_models_are_free(settings: Settings, openrouter_free_models
         raise typer.Exit(1)
 
 
+def _open_store(settings: Settings) -> Store:
+    try:
+        return Store.open(settings.db_path)
+    except sqlite3.DatabaseError as exc:
+        typer.secho(
+            f"Cannot open database {settings.db_path}: {exc}. "
+            "Fix or remove the file; it will not be recreated automatically.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+
 @app.command()
 def scan() -> None:
     settings = get_settings()
+    store = _open_store(settings)
+    try:
+        _scan(settings, store)
+    finally:
+        store.close()
 
+
+def _scan(settings: Settings, store: Store) -> None:
     with httpx.Client(timeout=30) as client:
         openrouter = OpenRouterClient(
             client, settings.openrouter_api_key.get_secret_value(), base_url=settings.llm.openrouter.base_url
@@ -84,10 +108,21 @@ def scan() -> None:
         candidates = _build_candidates(settings, openrouter, nvidia, openrouter_free_models)
 
         scored: list[ScoredStory] = []
-        for index, story in enumerate(stories):
+        skipped = 0
+        attempted = 0
+        for story in stories:
+            if not has_usable_external_id(story):
+                logger.warning("story %r has no external_id, skipping", story.title)
+                continue
+            if store.has_evaluation(story):
+                store.refresh_story(story)
+                skipped += 1
+                continue
+
+            attempted += 1
             result = evaluate_story(story, system_prompt, candidates)
             if result is None:
-                if index == 0:
+                if attempted == 1:
                     typer.secho(
                         "Every candidate provider/model failed on the first story — "
                         "treating this as a systemic failure (providers down or bad API "
@@ -96,15 +131,45 @@ def scan() -> None:
                     )
                     raise typer.Exit(1)
                 continue
+            store.save(result)
             scored.append(result)
 
-        useful = [item for item in scored if item.score.score > settings.radar.score_threshold]
-        path = write_report(useful, settings.output_dir, date.today())
+        feed = store.list_feed(settings.radar.score_threshold)
+        path = write_report([row.scored for row in feed], settings.output_dir, date.today())
 
-        models_used = sorted({item.model_used for item in scored})
-        typer.echo(f"Scored {len(scored)}/{len(stories)} stories, {len(useful)} useful.")
+        models_used = sorted({f"{item.provider}:{item.model}" for item in scored})
+        typer.echo(f"Scored {len(scored)}/{attempted} stories, {len(feed)} useful.")
+        typer.echo(f"Skipped {skipped} already scored.")
         typer.echo(f"Models used: {', '.join(models_used) or 'none'}")
         typer.echo(f"Wrote {path}")
+
+
+@app.command()
+def feed(
+    threshold: int | None = typer.Option(
+        None, "--threshold", help="Minimum score (exclusive); defaults to radar.score_threshold."
+    ),
+) -> None:
+    settings = get_settings()
+    if threshold is None:
+        threshold = settings.radar.score_threshold
+    store = _open_store(settings)
+    try:
+        rows = store.list_feed(threshold)
+    finally:
+        store.close()
+
+    for row in rows:
+        item = row.scored
+        story = item.story
+        typer.echo(f"{item.score.score}  {story.title}")
+        typer.echo(f"    url: {story.url}")
+        typer.echo(
+            f"    source: {story.source} | points: {story.points} | comments: {story.comments}"
+        )
+        typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at}")
+    if not rows:
+        typer.echo(f"No stories with score > {threshold}.")
 
 
 @app.command("list-free-models")
