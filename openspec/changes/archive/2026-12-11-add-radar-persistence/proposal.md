@@ -5,6 +5,7 @@
 ## What Changes
 
 - Split `ScoredStory.model_used` into separate `provider` and `model` fields (evaluator builds them directly; the scan summary still prints `provider:model`).
+- Make the v1 "curated OpenRouter models are still free" check lazy: it runs just before the first OpenRouter call instead of at scan start, so a stale OpenRouter entry no longer blocks scans NVIDIA fully handles. It still fails fast before any OpenRouter call. Also replaces the stale curated model in `settings.toml` with `meta/muse-ember-1.1:free`.
 - Add a local SQLite store (stdlib `sqlite3`, no new dependency) holding every successfully scored story together with its evaluation (score, reasoning, model, timestamp), including below-threshold scores.
 - `radar scan` skips the LLM call for any `(user, source, external_id)` that already has an evaluation, refreshes that story's title/url/points/comments, and writes new story + evaluation in a single transaction after a successful score. Failed scores store nothing.
 - Add `radar feed`: reads stored evaluations, filters `score > threshold` at read time (`--threshold` override), prints stored fields, never calls a provider.
@@ -26,7 +27,7 @@
 
 ## Impact
 
-- Code: new `apps/radar/src/radar/store.py`; edits to `models.py` and `evaluator.py` (`provider`/`model` fields) and their tests; edits to `cli.py` (scan flow, new `feed` command, summary string), `settings.py` (`db_path` default); `writer.py` input source changes (same format).
+- Code: new `apps/radar/src/radar/store.py`; edits to `models.py` and `evaluator.py` (`provider`/`model` fields) and their tests; edits to `config/settings.toml` (curated OpenRouter model); edits to `cli.py` (lazy free-model check, scan flow, new `feed` command, summary string), `settings.py` (`db_path` default); `writer.py` input source changes (same format).
 - Tests: new `apps/radar/tests/test_store.py`; additions to `test_cli.py`; test settings gain a temp `db_path`.
 - Config/repo: `.gitignore` entry for `data/`; no new TOML keys, no new secrets, no new dependencies.
 - Behavior: markdown report content changes from "scored this run" to "stored feed above threshold".

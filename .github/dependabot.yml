@@ -1,0 +1,27 @@
+version: 2
+
+updates:
+  # uv.lock and the workspace's pyproject.toml files (repo root is the uv workspace).
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    # Wait a few days after a release before proposing it, so a freshly
+    # published (possibly compromised) version is not adopted immediately.
+    cooldown:
+      default-days: 7
+    groups:
+      python-dependencies:
+        patterns: ["*"]
+
+  # SHA-pinned actions in .github/workflows; Dependabot bumps the SHA and
+  # the trailing "# vX.Y.Z" comment together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      github-actions:
+        patterns: ["*"]

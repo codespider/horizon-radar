@@ -1,3 +1,6 @@
+## Purpose
+Durable local storage of scored stories and their evaluations, with per-user scoping, dedup on the source's own id, and scan behavior that skips already-scored stories.
+
 ## ADDED Requirements
 
 ### Requirement: Scored stories are persisted

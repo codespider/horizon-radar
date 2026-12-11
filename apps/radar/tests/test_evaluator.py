@@ -27,7 +27,7 @@ def test_success_on_first_attempt():
     result = evaluate_story(STORY, "system", [(client, "primary")])
 
     assert result is not None
-    assert result.model_used == "provider-a:primary"
+    assert (result.provider, result.model) == ("provider-a", "primary")
     assert result.score.score == 90
 
 
@@ -63,7 +63,7 @@ def test_falls_back_to_next_candidate_after_exhausting_retries():
     result = evaluate_story(STORY, "system", [(client, "primary"), (client, "fallback")])
 
     assert result is not None
-    assert result.model_used == "provider-a:fallback"
+    assert (result.provider, result.model) == ("provider-a", "fallback")
     assert client.calls == ["primary", "primary", "fallback"]
 
 
@@ -84,7 +84,7 @@ def test_falls_back_to_next_provider_after_exhausting_retries():
     )
 
     assert result is not None
-    assert result.model_used == "openrouter:fallback"
+    assert (result.provider, result.model) == ("openrouter", "fallback")
 
 
 def test_non_retryable_error_skips_to_next_candidate_immediately():

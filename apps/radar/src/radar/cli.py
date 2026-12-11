@@ -1,3 +1,6 @@
+import logging
+import sqlite3
+from collections.abc import Callable
 from datetime import date
 
 import httpx
@@ -10,9 +13,12 @@ from radar.openrouter import ModelInfo, OpenRouterClient
 from radar.providers import LLMProvider
 from radar.settings import Settings, get_settings
 from radar.sources.hackernews import HackerNewsSource
+from radar.store import Store, has_usable_external_id
 from radar.writer import write_report
 
 app = typer.Typer()
+
+logger = logging.getLogger(__name__)
 
 
 def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
@@ -24,9 +30,25 @@ def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
     return stories
 
 
+class _FreeCheckedProvider:
+    """Runs a check once, before the wrapped provider's first call."""
+
+    def __init__(self, inner: LLMProvider, check: Callable[[], None]) -> None:
+        self._inner = inner
+        self._check = check
+        self._checked = False
+        self.name = inner.name
+
+    def chat_completion(self, model_id: str, system_prompt: str, user_content: str) -> str:
+        if not self._checked:
+            self._check()  # raises typer.Exit(1) if a curated model is no longer free
+            self._checked = True
+        return self._inner.chat_completion(model_id, system_prompt, user_content)
+
+
 def _build_candidates(
     settings: Settings,
-    openrouter: OpenRouterClient,
+    openrouter: LLMProvider,
     nvidia: NvidiaClient,
     openrouter_free_models: list[ModelInfo],
 ) -> list[tuple[LLMProvider, str]]:
@@ -58,10 +80,29 @@ def _check_openrouter_models_are_free(settings: Settings, openrouter_free_models
         raise typer.Exit(1)
 
 
+def _open_store(settings: Settings) -> Store:
+    try:
+        return Store.open(settings.db_path)
+    except sqlite3.DatabaseError as exc:
+        typer.secho(
+            f"Cannot open database {settings.db_path}: {exc}. "
+            "Fix or remove the file; it will not be recreated automatically.",
+            fg=typer.colors.RED,
+        )
+        raise typer.Exit(1)
+
+
 @app.command()
 def scan() -> None:
     settings = get_settings()
+    store = _open_store(settings)
+    try:
+        _scan(settings, store)
+    finally:
+        store.close()
 
+
+def _scan(settings: Settings, store: Store) -> None:
     with httpx.Client(timeout=30) as client:
         openrouter = OpenRouterClient(
             client, settings.openrouter_api_key.get_secret_value(), base_url=settings.llm.openrouter.base_url
@@ -71,23 +112,37 @@ def scan() -> None:
         )
 
         # OpenRouter's free catalog is volatile enough that a model can go
-        # paid without warning (§5.2) — verify it up front regardless of
-        # provider order, since using it anywhere risks a silent charge.
-        # Fetched once and reused for both the check and fallback candidates.
+        # paid without warning (§5.2). The catalog is fetched once up front
+        # (free, and needed for fallback candidates), but the curated-model
+        # check runs lazily, just before the first OpenRouter call, so a
+        # stale entry doesn't block scans that NVIDIA fully handles. Any
+        # OpenRouter use still fails fast before a call that could charge.
         openrouter_enabled = "openrouter" in settings.llm.provider_order
         openrouter_free_models = openrouter.list_free_models() if openrouter_enabled else []
-        if openrouter_enabled:
-            _check_openrouter_models_are_free(settings, openrouter_free_models)
+        guarded_openrouter = _FreeCheckedProvider(
+            openrouter, lambda: _check_openrouter_models_are_free(settings, openrouter_free_models)
+        )
 
         system_prompt = settings.prompt_path.read_text()
         stories = _fetch_stories(settings, client)
-        candidates = _build_candidates(settings, openrouter, nvidia, openrouter_free_models)
+        candidates = _build_candidates(settings, guarded_openrouter, nvidia, openrouter_free_models)
 
         scored: list[ScoredStory] = []
-        for index, story in enumerate(stories):
+        skipped = 0
+        attempted = 0
+        for story in stories:
+            if not has_usable_external_id(story):
+                logger.warning("story %r has no external_id, skipping", story.title)
+                continue
+            if store.has_evaluation(story):
+                store.refresh_story(story)
+                skipped += 1
+                continue
+
+            attempted += 1
             result = evaluate_story(story, system_prompt, candidates)
             if result is None:
-                if index == 0:
+                if attempted == 1:
                     typer.secho(
                         "Every candidate provider/model failed on the first story — "
                         "treating this as a systemic failure (providers down or bad API "
@@ -96,15 +151,53 @@ def scan() -> None:
                     )
                     raise typer.Exit(1)
                 continue
+            store.save(result)
             scored.append(result)
 
-        useful = [item for item in scored if item.score.score > settings.radar.score_threshold]
-        path = write_report(useful, settings.output_dir, date.today())
+        feed = store.list_feed(settings.radar.score_threshold)
+        path = write_report([row.scored for row in feed], settings.output_dir, date.today())
 
-        models_used = sorted({item.model_used for item in scored})
-        typer.echo(f"Scored {len(scored)}/{len(stories)} stories, {len(useful)} useful.")
+        models_used = sorted({f"{item.provider}:{item.model}" for item in scored})
+        if attempted:
+            typer.echo(f"Scored {len(scored)}/{attempted} stories, {len(feed)} useful.")
+        else:
+            typer.echo(f"No new stories to score, {len(feed)} useful in feed.")
+        typer.echo(f"Skipped {skipped} already scored.")
         typer.echo(f"Models used: {', '.join(models_used) or 'none'}")
         typer.echo(f"Wrote {path}")
+
+
+def _dash(value: object) -> str:
+    return "-" if value is None else str(value)
+
+
+@app.command()
+def feed(
+    threshold: int | None = typer.Option(
+        None, "--threshold", help="Minimum score (exclusive); defaults to radar.score_threshold."
+    ),
+) -> None:
+    settings = get_settings()
+    if threshold is None:
+        threshold = settings.radar.score_threshold
+    store = _open_store(settings)
+    try:
+        rows = store.list_feed(threshold)
+    finally:
+        store.close()
+
+    for row in rows:
+        item = row.scored
+        story = item.story
+        typer.echo(f"{item.score.score}  {story.title}")
+        typer.echo(f"    url: {_dash(story.url)}")
+        typer.echo(
+            f"    source: {story.source} | points: {_dash(story.points)} | "
+            f"comments: {_dash(story.comments)}"
+        )
+        typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at}")
+    if not rows:
+        typer.echo(f"No stories with score > {threshold}.")
 
 
 @app.command("list-free-models")

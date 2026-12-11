@@ -139,7 +139,7 @@ CREATE TABLE users (
 
 CREATE TABLE stories (
     id           INTEGER PRIMARY KEY,
-    user_id     INTEGER NOT NULL REFERENCES users(id),
+    user_id      INTEGER NOT NULL REFERENCES users(id),
     source       TEXT NOT NULL,
     external_id  TEXT NOT NULL,
     title        TEXT NOT NULL,

@@ -1,9 +1,11 @@
 import httpx
-import radar.cli as cli_module
+import pytest
 import respx
+from typer.testing import CliRunner
+
+import radar.cli as cli_module
 from radar.cli import app
 from radar.settings import Settings
-from typer.testing import CliRunner
 
 runner = CliRunner()
 
@@ -47,6 +49,7 @@ def _settings(
         openrouter_api_key="test-key",
         nvidia_api_key="test-nvidia-key",
         output_dir=tmp_path / "output",
+        db_path=tmp_path / "data" / "radar.sqlite",
         prompt_path=prompt_path,
         radar={"score_threshold": score_threshold, "story_limit": story_limit},
         sources={"hackernews": {"enabled": True, "backend": hn_backend, "base_url": ALGOLIA_BASE_URL}},
@@ -104,12 +107,54 @@ def test_scan_fails_fast_when_openrouter_model_not_free(tmp_path, monkeypatch):
     monkeypatch.setattr(
         cli_module, "get_settings", lambda: _settings(tmp_path, openrouter_model_id="not-free/model")
     )
-    respx.get(MODELS_URL).mock(return_value=httpx.Response(200, json=FREE_MODELS_RESPONSE))
+    _mock_hn(_hit("1", "Story"))
+    chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
 
     result = runner.invoke(app, ["scan"])
 
     assert result.exit_code == 1
     assert "not in the current free catalog" in result.output
+    assert chat.call_count == 0  # fails before any OpenRouter call that could charge
+
+
+@respx.mock
+def test_stale_openrouter_model_does_not_block_scan_handled_by_nvidia(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli_module,
+        "get_settings",
+        lambda: _settings(
+            tmp_path, providers=["nvidia", "openrouter"], openrouter_model_id="not-free/model"
+        ),
+    )
+    _mock_hn(_hit("1", "Story"))
+    nvidia = respx.post(NVIDIA_CHAT_URL).mock(return_value=_chat(90))
+    openrouter_chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.output
+    assert nvidia.call_count == 1
+    assert openrouter_chat.call_count == 0
+
+
+@respx.mock
+def test_stale_openrouter_model_fails_fast_when_chain_falls_through(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli_module,
+        "get_settings",
+        lambda: _settings(
+            tmp_path, providers=["nvidia", "openrouter"], openrouter_model_id="not-free/model"
+        ),
+    )
+    _mock_hn(_hit("1", "Story"))
+    respx.post(NVIDIA_CHAT_URL).mock(return_value=httpx.Response(500))
+    openrouter_chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 1
+    assert "not in the current free catalog" in result.output
+    assert openrouter_chat.call_count == 0
 
 
 @respx.mock
@@ -203,3 +248,146 @@ def test_scan_tries_second_nvidia_model_before_falling_to_openrouter(tmp_path, m
 
     assert result.exit_code == 0, result.output
     assert "Models used: nvidia:nvidia/model-b" in result.output
+
+
+def _chat(score: int, reasoning: str = "r") -> httpx.Response:
+    content = f'{{"score": {score}, "is_useful": {str(score > 50).lower()}, "reasoning": "{reasoning}"}}'
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
+
+
+def _mock_hn(*hits):
+    respx.get(MODELS_URL).mock(return_value=httpx.Response(200, json=FREE_MODELS_RESPONSE))
+    respx.get(ALGOLIA_URL).mock(return_value=httpx.Response(200, json={"hits": list(hits)}))
+
+
+@respx.mock
+def test_rescan_skips_stored_stories_and_report_keeps_earlier_ones(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    _mock_hn(_hit("1", "Old story"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[_chat(90)])
+    first = runner.invoke(app, ["scan"])
+    assert first.exit_code == 0, first.output
+    assert chat.call_count == 1
+
+    # second invocation: story 1 again (with new title) plus new story 2
+    respx.reset()
+    _mock_hn(_hit("1", "Old story renamed"), _hit("2", "New story"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[_chat(95)])
+    second = runner.invoke(app, ["scan"])
+
+    assert second.exit_code == 0, second.output
+    assert chat.call_count == 1  # only the unseen story was scored
+    assert "Scored 1/1 stories, 2 useful." in second.output
+    assert "Skipped 1 already scored." in second.output
+    content = next((tmp_path / "output").glob("news_*.md")).read_text()
+    assert "Old story renamed" in content  # scored previously, title refreshed
+    assert "New story" in content
+
+    # third invocation scores nothing, yet the report is not emptied
+    respx.reset()
+    _mock_hn(_hit("1", "Old story renamed"), _hit("2", "New story"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[])
+    third = runner.invoke(app, ["scan"])
+    assert third.exit_code == 0, third.output
+    assert chat.call_count == 0
+    assert "No new stories to score, 2 useful in feed." in third.output
+    assert "Scored 0/0" not in third.output
+    content = next((tmp_path / "output").glob("news_*.md")).read_text()
+    assert "Old story renamed" in content and "New story" in content
+
+
+@respx.mock
+def test_failed_score_stores_nothing_and_is_retried(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    _mock_hn(_hit("1", "First"), _hit("2", "Flaky"))
+    # story 1 scores; every candidate then fails for story 2
+    calls = iter([_chat(90)])
+    respx.post(CHAT_URL).mock(side_effect=lambda request: next(calls, httpx.Response(500)))
+    first = runner.invoke(app, ["scan"])
+    assert first.exit_code == 0, first.output
+    assert "Scored 1/2 stories" in first.output
+
+    respx.reset()
+    _mock_hn(_hit("1", "First"), _hit("2", "Flaky"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[_chat(85)])
+    second = runner.invoke(app, ["scan"])
+    assert second.exit_code == 0, second.output
+    assert chat.call_count == 1
+    assert "Skipped 1 already scored." in second.output
+
+
+@respx.mock
+def test_skipped_story_does_not_count_as_first_story_for_systemic_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    _mock_hn(_hit("1", "Stored"))
+    respx.post(CHAT_URL).mock(side_effect=[_chat(90)])
+    assert runner.invoke(app, ["scan"]).exit_code == 0
+
+    respx.reset()
+    _mock_hn(_hit("1", "Stored"), _hit("2", "Needs scoring"))
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(500))
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 1
+    assert "systemic failure" in result.output
+
+
+@respx.mock
+def test_scan_skips_story_with_blank_external_id_without_calling_llm(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    _mock_hn(_hit(" ", "No id"), _hit("2", "Has id"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[_chat(90)])
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.output
+    assert chat.call_count == 1
+    content = next((tmp_path / "output").glob("news_*.md")).read_text()
+    assert "Has id" in content and "No id" not in content
+
+
+@respx.mock
+def test_feed_reads_store_without_network_and_honours_threshold(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    high = _hit("1", "High")
+    high.update(url=None)
+    del high["num_comments"]  # Ask HN-style: no url, no comment count
+    _mock_hn(high, _hit("2", "Mid"), _hit("3", "Low"))
+    respx.post(CHAT_URL).mock(side_effect=[_chat(95), _chat(60), _chat(10)])
+    assert runner.invoke(app, ["scan"]).exit_code == 0
+    report = next((tmp_path / "output").glob("news_*.md"))
+    report.unlink()
+
+    respx.reset()  # any HTTP call from here on fails the test
+    result = runner.invoke(app, ["feed"])
+    assert result.exit_code == 0, result.output
+    assert "High" in result.output
+    assert "Mid" not in result.output
+    assert "openrouter:free/model-a:free" in result.output
+    assert "None" not in result.output  # missing url/comments render as "-"
+    assert "comments: -" in result.output
+    assert not report.exists()  # feed does not write the markdown file
+
+    lowered = runner.invoke(app, ["feed", "--threshold", "50"])
+    assert lowered.exit_code == 0, lowered.output
+    assert lowered.output.index("High") < lowered.output.index("Mid")
+    assert "Low" not in lowered.output
+
+
+@pytest.mark.parametrize("command", ["scan", "feed"])
+def test_corrupt_database_fails_loudly_and_is_not_recreated(tmp_path, monkeypatch, command):
+    settings = _settings(tmp_path)
+    settings.db_path.parent.mkdir(parents=True)
+    settings.db_path.write_bytes(b"not a sqlite database" * 100)
+    before = settings.db_path.read_bytes()
+    monkeypatch.setattr(cli_module, "get_settings", lambda: settings)
+
+    result = runner.invoke(app, [command])
+
+    assert result.exit_code == 1
+    assert "Cannot open database" in result.output
+    assert settings.db_path.read_bytes() == before

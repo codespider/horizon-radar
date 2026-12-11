@@ -2,3 +2,9 @@
 members = [
     "apps/radar",
 ]
+
+# One ruff config for the whole workspace, so `ruff check` gives the same
+# result from the repo root (CI, `just`) and from inside apps/radar.
+[tool.ruff]
+target-version = "py314"
+src = ["apps/radar/src"]

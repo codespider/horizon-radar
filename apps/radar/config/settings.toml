@@ -39,5 +39,5 @@ base_url = "https://openrouter.ai/api/v1"
 # Tried first, then supplemented by OpenRouter's live free-model catalog
 # (sorted by context length, §5.2) as further fallback candidates.
 models = [
-    "deepseek/deepseek-v4-flash-0731:free",
+    "meta/muse-ember-1.1:free",
 ]

@@ -12,7 +12,8 @@ for how other languages plug in later.
 
 ```
 apps/radar/   CLI that scans content sources, scores relevance via free LLM
-              providers, and writes useful items to a dated markdown report
+              providers, stores every scored story in a local SQLite file, and writes
+              useful ones to a dated markdown report
 _docs/        ADRs, design docs, and per-app PRDs
 ```
 
@@ -26,9 +27,17 @@ just sync               # uv sync --all-packages
 ## Usage
 
 ```
-just run-radar scan               # scan configured sources, write output/news_YYYY_MM_DD.md
+just run-radar scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
+just run-radar feed               # print stored stories above the score threshold (no LLM calls)
+just run-radar feed --threshold 50  # same, with a different threshold (no rescan needed)
 just run-radar list-free-models   # list OpenRouter's current free-tier catalog
 ```
+
+Scored stories are stored in `data/radar.sqlite` (relative to the working directory, gitignored;
+override with the `DB_PATH` env var). Every scored story is kept, including ones under the
+threshold; the threshold is applied when reading. A re-run of `scan` does not re-score stories
+already stored, and the markdown report is regenerated from the stored feed, so it includes
+stories scored in earlier runs. See `_docs/prds/radar/PRD-persistence.md`.
 
 Non-secret config (which sources/providers/models, score threshold, story limit) lives in
 `apps/radar/config/settings.toml` — see `_docs/prds/radar/PRD.md` for the design behind it.
