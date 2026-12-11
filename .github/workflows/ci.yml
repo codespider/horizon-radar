@@ -1,7 +1,10 @@
 name: ci
 
 on:
+  # Branches get checked via their pull request only; an unfiltered `push`
+  # would run every job twice for the same commit.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
