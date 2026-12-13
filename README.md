@@ -50,3 +50,46 @@ just build    # build distributions for every workspace member
 just clean    # remove build artifacts and the workspace virtualenv
 just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zizmor)
 ```
+
+## API (FastAPI on AWS Lambda) — POC
+
+`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. `radar scan` still uses SQLite; the API reads dummy data for now.
+
+### Local (Docker Postgres)
+
+```sh
+just db-up        # Postgres 16 on 127.0.0.1:5433
+just db-schema    # create ranked_stories (re-runnable)
+just db-seed      # dummy stories (re-runnable)
+just api-dev      # http://127.0.0.1:8000/  and /feed
+```
+
+Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest apps/api`.
+
+### Aurora DSQL (by hand, no migrations yet)
+
+Run `apps/api/sql/schema.sql`, then `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
+
+Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`.
+
+### Lambda
+
+One-time, by hand, on the existing function:
+
+| Setting | Value |
+| --- | --- |
+| Runtime / architecture | `python3.14` / `arm64` (override build with `LAMBDA_PYTHON`, `LAMBDA_PLATFORM`, e.g. `x86_64-manylinux_2_28`) |
+| Handler | `api.lambda_handler.handler` |
+| Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_app`, `DB_SCHEMA=radar` (`DSQL_REGION` optional; defaults to `AWS_REGION`) |
+| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege). Without `DSQL_USER` the app logs in as `admin` and needs `dsql:DbConnectAdmin` instead |
+| Timeout | 10 s or more |
+
+Ship a new version (uses your AWS profile/region):
+
+```sh
+LAMBDA_FUNCTION_NAME=<function> just lambda-deploy   # builds build/lambda.zip, uploads, waits
+```
+
+`DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
+
+Do not set `DATABASE_URL` on the Lambda; it would override DSQL.

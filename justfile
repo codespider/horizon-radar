@@ -111,3 +111,61 @@ run-radar *ARGS:
 # Remove build artifacts and the workspace virtualenv
 clean:
     rm -rf .venv dist
+
+# --- API: local Postgres (Docker) ---
+
+# Start local Postgres and wait until it is healthy
+db-up:
+    docker compose up -d --wait db
+
+# Stop local Postgres (data is kept; `docker compose down -v` wipes it)
+db-down:
+    docker compose down
+
+# Create the ranked_stories table in local Postgres (re-runnable)
+db-schema:
+    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar < apps/api/sql/schema.sql
+
+# Load dummy ranked stories into local Postgres (re-runnable)
+db-seed:
+    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar < apps/api/sql/seed.sql
+
+# --- API: run locally ---
+
+# Run the API against local Postgres with reload (http://127.0.0.1:8000)
+api-dev:
+    DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run uvicorn api.app:app --reload
+
+# --- API: AWS Lambda ---
+
+# Match these to the existing function (Runtime / Architecture in the console)
+lambda_python := env_var_or_default("LAMBDA_PYTHON", "3.14")
+lambda_platform := env_var_or_default("LAMBDA_PLATFORM", "aarch64-manylinux_2_28")
+
+# Build build/lambda.zip: locked deps as Linux wheels (works from macOS) + the api package
+lambda-build:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf build/lambda build/lambda.zip build/requirements.txt
+    mkdir -p build/lambda
+    uv export --package api --frozen --no-dev --no-emit-workspace --no-hashes \
+        -o build/requirements.txt
+    uv pip install --quiet --target build/lambda \
+        --python-platform {{lambda_platform}} --python-version {{lambda_python}} \
+        --only-binary :all: -r build/requirements.txt
+    cp -R apps/api/src/api build/lambda/api
+    find build/lambda -name __pycache__ -type d -prune -exec rm -rf {} +
+    (cd build/lambda && zip -qr ../lambda.zip .)
+    ls -lh build/lambda.zip
+
+# Build and upload to the existing function: LAMBDA_FUNCTION_NAME=my-fn just lambda-deploy
+lambda-deploy: lambda-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    : "${LAMBDA_FUNCTION_NAME:?Set LAMBDA_FUNCTION_NAME to the Lambda function to update}"
+    aws lambda update-function-code \
+        --function-name "$LAMBDA_FUNCTION_NAME" \
+        --zip-file fileb://build/lambda.zip \
+        --query '[FunctionName,LastModified,CodeSize]' --output text
+    aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
+    echo "Deployed $LAMBDA_FUNCTION_NAME"

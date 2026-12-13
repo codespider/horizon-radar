@@ -1,0 +1,41 @@
+-- Dummy data for the POC. Fixed ids + ON CONFLICT DO NOTHING make it re-runnable.
+-- Distinct scores so the ranking is obvious; urls are placeholders.
+INSERT INTO ranked_stories
+    (id, source, external_id, title, url, points, comments, score, reasoning, provider, model, scored_at)
+VALUES
+    ('00000000-0000-0000-0000-000000000001', 'hackernews', 'dummy-1',
+     'Show HN: A tiny Postgres-compatible database that scales to zero',
+     'https://example.com/scale-to-zero-postgres', 412, 138, 94,
+     'Directly relevant: serverless Postgres and cost-efficient infrastructure.',
+     'nvidia', 'dummy-model', '2026-12-13T08:00:00Z'),
+    ('00000000-0000-0000-0000-000000000002', 'hackernews', 'dummy-2',
+     'Running FastAPI on AWS Lambda without surprises',
+     'https://example.com/fastapi-on-lambda', 287, 91, 88,
+     'Practical guide on a stack the reader uses.',
+     'nvidia', 'dummy-model', '2026-12-13T08:05:00Z'),
+    ('00000000-0000-0000-0000-000000000003', 'hackernews', 'dummy-3',
+     'Python 3.14 free-threading: real-world benchmarks',
+     'https://example.com/python-314-free-threading', 530, 244, 81,
+     'Relevant to Python tooling; strong discussion.',
+     'openrouter', 'dummy-model:free', '2026-12-13T08:10:00Z'),
+    ('00000000-0000-0000-0000-000000000004', 'hackernews', 'dummy-4',
+     'Why we moved our agents from polling to event-driven',
+     'https://example.com/event-driven-agents', 198, 57, 76,
+     'Useful architecture ideas for LLM agent systems.',
+     'nvidia', 'dummy-model', '2026-12-13T08:15:00Z'),
+    ('00000000-0000-0000-0000-000000000005', 'hackernews', 'dummy-5',
+     'A deep dive into SQLite WAL mode',
+     'https://example.com/sqlite-wal', 340, 102, 68,
+     'Interesting database internals, only loosely related to current work.',
+     'openrouter', 'dummy-model:free', '2026-12-13T08:20:00Z'),
+    ('00000000-0000-0000-0000-000000000006', 'hackernews', 'dummy-6',
+     'Ask HN: What are you working on this month?',
+     NULL, 95, 310, 55,
+     'General discussion thread; occasional relevant projects.',
+     'nvidia', 'dummy-model', '2026-12-13T08:25:00Z'),
+    ('00000000-0000-0000-0000-000000000007', 'hackernews', 'dummy-7',
+     'The history of the typewriter keyboard layout',
+     'https://example.com/typewriter-history', 150, 44, 22,
+     'Not relevant to the reader''s interests.',
+     'openrouter', 'dummy-model:free', '2026-12-13T08:30:00Z')
+ON CONFLICT (id) DO NOTHING;
