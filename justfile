@@ -208,11 +208,6 @@ lambda-deploy: lambda-build
 radar-lambda-build:
     #!/usr/bin/env bash
     set -euo pipefail
-    prompt=apps/radar/config/prompt.md
-    if [[ ! -f "$prompt" ]]; then
-        echo "Missing $prompt (it is gitignored). Copy apps/radar/config/prompt.example.md to it and edit." >&2
-        exit 1
-    fi
     rm -rf build/radar-lambda build/radar-lambda.zip build/radar-requirements.txt
     mkdir -p build/radar-lambda/config
     uv export --package radar --frozen --no-dev --no-emit-workspace --no-hashes \
@@ -223,7 +218,7 @@ radar-lambda-build:
     cp -R apps/radar/src/radar build/radar-lambda/radar
     cp -R libs/db/src/radar_db build/radar-lambda/radar_db
     cp apps/radar/config/settings.toml build/radar-lambda/config/settings.toml
-    cp "$prompt" build/radar-lambda/config/prompt.md
+    cp apps/radar/config/prompt.md build/radar-lambda/config/prompt.md
     find build/radar-lambda -name __pycache__ -type d -prune -exec rm -rf {} +
     (cd build/radar-lambda && zip -qr ../radar-lambda.zip .)
     ls -lh build/radar-lambda.zip

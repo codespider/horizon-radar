@@ -102,10 +102,6 @@ jobs:
           python-version: "3.14"
           enable-cache: false
 
-      # prompt.md is a gitignored personal file; the build needs one to exist.
-      - name: Use the example prompt
-        run: cp apps/radar/config/prompt.example.md apps/radar/config/prompt.md
-
       # Builds build/radar-lambda.zip exactly as a deploy would, runs it in AWS's
       # Lambda base image and invokes the dry-run event (no database, no network).
       - name: Build the zip and invoke it in the Lambda image

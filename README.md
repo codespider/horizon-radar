@@ -125,7 +125,7 @@ Created by hand, once (no IaC):
 
 The API keys are read at the start of each invocation from SSM Parameter Store SecureStrings, `$RADAR_SSM_PREFIX/openrouter-api-key` and `$RADAR_SSM_PREFIX/nvidia-api-key`, in one decrypted `GetParameters` call. A key set as an environment variable (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`) wins over its parameter, which is how local `.env` use works; without `RADAR_SSM_PREFIX` no SSM call is made. A missing parameter or denied access fails the invocation naming the parameter or error code. Keys are never logged or returned. Do not set `DATABASE_URL`; it would override DSQL.
 
-Ship a new version (`apps/radar/config/prompt.md` is gitignored; the build bakes your local copy into the zip and fails if it is missing):
+Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
 
 ```sh
 RADAR_LAMBDA_FUNCTION_NAME=<function> just radar-lambda-deploy   # builds build/radar-lambda.zip, uploads, waits
