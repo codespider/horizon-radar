@@ -25,9 +25,9 @@
 
 ## 4. Packaging, smoke test and CI
 
-- [x] 4.1 Add `just radar-lambda-build` producing `build/radar-lambda.zip` (Linux wheels for the configured platform, `radar`, `radar_db`, `config/settings.toml`, `config/prompt.md`) verify the zip lists those files, no tests or `.env`, and is under 50 MB
-- [x] 4.2 Add `just radar-lambda-deploy` using `RADAR_LAMBDA_FUNCTION_NAME` (separate from `LAMBDA_FUNCTION_NAME`); verify it exits non-zero naming the missing setting and uploads nothing when unset
-- [x] 4.3 Refactor `lambda-smoke` into a shared private recipe and add `just radar-lambda-smoke` invoking the dry-run event (`apps/radar/tests/events/dry_run.json`, placeholder env) in the pinned Lambda image; verify both smoke recipes pass locally, and that removing `radar_db` or `config/` from the radar zip makes the radar smoke fail
+- [x] 4.1 Add `just lambda-build radar` producing `build/radar-lambda.zip` (Linux wheels for the configured platform, `radar`, `radar_db`, `config/settings.toml`, `config/prompt.md`) verify the zip lists those files, no tests or `.env`, and is under 50 MB
+- [x] 4.2 Add `just lambda-deploy radar` using `RADAR_LAMBDA_FUNCTION_NAME` (the API's is `API_LAMBDA_FUNCTION_NAME`); verify it exits non-zero naming the missing setting and uploads nothing when unset
+- [x] 4.3 Refactor `lambda-smoke` into a shared private recipe and add `just lambda-smoke radar` invoking the dry-run event (`apps/radar/tests/events/dry_run.json`, placeholder env) in the pinned Lambda image; verify both smoke recipes pass locally, and that removing `radar_db` or `config/` from the radar zip makes the radar smoke fail
 - [ ] 4.4 Add a `radar-lambda-smoke` job to `.github/workflows/ci.yml` on the arm runner; verify `uvx ruff@0.17.7 check` and `uvx zizmor@1.33.1 --offline .` are clean and the job passes on the first CI run
 
 ## 5. Documentation

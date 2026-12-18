@@ -84,7 +84,7 @@ jobs:
       # Builds build/lambda.zip exactly as a deploy would, runs it in AWS's
       # Lambda base image and invokes GET /health.
       - name: Build the zip and invoke it in the Lambda image
-        run: uvx --from rust-just@1.59.0 just lambda-smoke
+        run: uvx --from rust-just@1.59.0 just lambda-smoke api
 
   radar-lambda-smoke:
     name: radar lambda smoke (arm64)
@@ -105,7 +105,7 @@ jobs:
       # Builds build/radar-lambda.zip exactly as a deploy would, runs it in AWS's
       # Lambda base image and invokes the dry-run event (no database, no network).
       - name: Build the zip and invoke it in the Lambda image
-        run: uvx --from rust-just@1.59.0 just radar-lambda-smoke
+        run: uvx --from rust-just@1.59.0 just lambda-smoke radar
 
   secrets:
     name: gitleaks

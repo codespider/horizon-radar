@@ -145,26 +145,69 @@ lambda_platform := env_var_or_default("LAMBDA_PLATFORM", "aarch64-manylinux_2_28
 lambda_docker_platform := env_var_or_default("LAMBDA_DOCKER_PLATFORM", "linux/arm64")
 lambda_image := "public.ecr.aws/lambda/python:3.14@sha256:ac9733382b5be786342d4b61733b9ffac44c1d8868158137052ac542b20437f7"
 
-# Build build/lambda.zip: locked deps as Linux wheels (works from macOS) + the api and radar_db packages
-lambda-build:
+# Public entrypoints, same shape for every Lambda: just lambda-build|lambda-smoke|lambda-deploy [api|radar|all] (default all).
+# Deploy needs API_LAMBDA_FUNCTION_NAME and/or RADAR_LAMBDA_FUNCTION_NAME (checked before anything is built or uploaded).
+
+# Build the Lambda zip(s) into build/
+lambda-build target='all':
+    @{{just_executable()}} _each build {{target}}
+
+# Run the built zip(s) in AWS's Lambda base image: API gets GET /health, radar gets a dry run (needs Docker; native on arm64)
+lambda-smoke target='all':
+    @{{just_executable()}} _each smoke {{target}}
+
+# Build and upload the Lambda(s) to the existing function(s), then wait until they are updated
+lambda-deploy target='all':
+    @{{just_executable()}} _each deploy {{target}}
+
+_each action target:
     #!/usr/bin/env bash
     set -euo pipefail
-    rm -rf build/lambda build/lambda.zip build/requirements.txt
-    mkdir -p build/lambda
-    uv export --package api --frozen --no-dev --no-emit-workspace --no-hashes \
-        -o build/requirements.txt
-    uv pip install --quiet --target build/lambda \
-        --python-platform {{lambda_platform}} --python-version {{lambda_python}} \
-        --only-binary :all: -r build/requirements.txt
-    cp -R apps/api/src/api build/lambda/api
-    cp -R libs/db/src/radar_db build/lambda/radar_db
-    find build/lambda -name __pycache__ -type d -prune -exec rm -rf {} +
-    (cd build/lambda && zip -qr ../lambda.zip .)
-    ls -lh build/lambda.zip
+    case "{{target}}" in
+        api|radar) targets=({{target}}) ;;
+        all) targets=(api radar) ;;
+        *) echo "target must be api, radar or all (got: {{target}})" >&2; exit 2 ;;
+    esac
+    if [[ "{{action}}" == deploy ]]; then
+        for t in "${targets[@]}"; do
+            var="$(echo "$t" | tr a-z A-Z)_LAMBDA_FUNCTION_NAME"
+            [[ -n "${!var:-}" ]] || { echo "Set $var to the $t Lambda function to update" >&2; exit 1; }
+        done
+    fi
+    for t in "${targets[@]}"; do
+        {{just_executable()}} "_{{action}}-$t"
+    done
 
-# Run build/lambda.zip in AWS's Lambda base image and invoke GET /health (needs Docker; native on arm64)
-lambda-smoke: lambda-build
-    @{{just_executable()}} _lambda-smoke build/lambda.zip api.lambda_handler.handler apps/api/tests/events/health.json '{"statusCode": 200, "body": "{\"status\":\"ok\"}"}' -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws
+# Upload a built zip to a function and wait until the update finishes (uses your AWS profile/region)
+_upload zip function:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    aws lambda update-function-code \
+        --function-name "{{function}}" \
+        --zip-file "fileb://{{zip}}" \
+        --query '[FunctionName,LastModified,CodeSize]' --output text
+    aws lambda wait function-updated --function-name "{{function}}"
+    echo "Deployed {{function}}"
+
+# Build build/api-lambda.zip: locked deps as Linux wheels (works from macOS) + the api and radar_db packages
+_build-api:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf build/api-lambda build/api-lambda.zip build/api-requirements.txt
+    mkdir -p build/api-lambda
+    uv export --package api --frozen --no-dev --no-emit-workspace --no-hashes \
+        -o build/api-requirements.txt
+    uv pip install --quiet --target build/api-lambda \
+        --python-platform {{lambda_platform}} --python-version {{lambda_python}} \
+        --only-binary :all: -r build/api-requirements.txt
+    cp -R apps/api/src/api build/api-lambda/api
+    cp -R libs/db/src/radar_db build/api-lambda/radar_db
+    find build/api-lambda -name __pycache__ -type d -prune -exec rm -rf {} +
+    (cd build/api-lambda && zip -qr ../api-lambda.zip .)
+    ls -lh build/api-lambda.zip
+
+_smoke-api: _build-api
+    @{{just_executable()}} _lambda-smoke build/api-lambda.zip api.lambda_handler.handler apps/api/tests/events/health.json '{"statusCode": 200, "body": "{\"status\":\"ok\"}"}' -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws
 
 # Shared by the smoke recipes: unzip, run in the Lambda image, invoke once, compare the response to the expected JSON subset
 _lambda-smoke zip handler event expect *docker_env:
@@ -190,22 +233,13 @@ _lambda-smoke zip handler event expect *docker_env:
     python3 -c 'import json,sys; got=json.loads(sys.argv[1]); want=json.loads(sys.argv[2]); assert all(got.get(k)==v for k,v in want.items()), got' "$response" '{{expect}}'
     echo "Lambda smoke test passed ({{zip}})"
 
-# Build and upload to the existing function: LAMBDA_FUNCTION_NAME=my-fn just lambda-deploy
-lambda-deploy: lambda-build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    : "${LAMBDA_FUNCTION_NAME:?Set LAMBDA_FUNCTION_NAME to the Lambda function to update}"
-    aws lambda update-function-code \
-        --function-name "$LAMBDA_FUNCTION_NAME" \
-        --zip-file fileb://build/lambda.zip \
-        --query '[FunctionName,LastModified,CodeSize]' --output text
-    aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
-    echo "Deployed $LAMBDA_FUNCTION_NAME"
+_deploy-api: _build-api
+    @{{just_executable()}} _upload build/api-lambda.zip "$API_LAMBDA_FUNCTION_NAME"
 
 # --- Radar: scheduled scan Lambda ---
 
 # Build build/radar-lambda.zip: locked deps as Linux wheels + radar, radar_db and config/ (settings.toml, prompt.md)
-radar-lambda-build:
+_build-radar:
     #!/usr/bin/env bash
     set -euo pipefail
     rm -rf build/radar-lambda build/radar-lambda.zip build/radar-requirements.txt
@@ -223,21 +257,11 @@ radar-lambda-build:
     (cd build/radar-lambda && zip -qr ../radar-lambda.zip .)
     ls -lh build/radar-lambda.zip
 
-# Run build/radar-lambda.zip in AWS's Lambda base image and invoke the dry-run event (no DB, no network)
-radar-lambda-smoke: radar-lambda-build
+_smoke-radar: _build-radar
     @{{just_executable()}} _lambda-smoke build/radar-lambda.zip radar.lambda_handler.handler apps/radar/tests/events/dry_run.json '{"dry_run": true, "ok": true}' -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws -e OPENROUTER_API_KEY=smoke -e NVIDIA_API_KEY=smoke
 
-# Build and upload to the radar function: RADAR_LAMBDA_FUNCTION_NAME=my-fn just radar-lambda-deploy
-radar-lambda-deploy: radar-lambda-build
-    #!/usr/bin/env bash
-    set -euo pipefail
-    : "${RADAR_LAMBDA_FUNCTION_NAME:?Set RADAR_LAMBDA_FUNCTION_NAME to the radar Lambda function to update}"
-    aws lambda update-function-code \
-        --function-name "$RADAR_LAMBDA_FUNCTION_NAME" \
-        --zip-file fileb://build/radar-lambda.zip \
-        --query '[FunctionName,LastModified,CodeSize]' --output text
-    aws lambda wait function-updated --function-name "$RADAR_LAMBDA_FUNCTION_NAME"
-    echo "Deployed $RADAR_LAMBDA_FUNCTION_NAME"
+_deploy-radar: _build-radar
+    @{{just_executable()}} _upload build/radar-lambda.zip "$RADAR_LAMBDA_FUNCTION_NAME"
 
 # Install the git pre-push hook (runs secrets, sast, zizmor)
 hooks:

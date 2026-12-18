@@ -12,7 +12,7 @@ The scanner only runs when someone starts it by hand, so the feed the API serves
 - API keys are read from SSM Parameter Store at invocation start when `RADAR_SSM_PREFIX` is set (environment variables still win, which keeps local `.env` use working).
 - A dry-run event (`{"dry_run": true}`) validates configuration (database configured, settings and prompt readable, API keys present, SSM readable) without any source or provider call or database connection; used by the build smoke test and as a post-deploy check.
 - Radar settings stop assuming the monorepo layout: `REPO_ROOT = APP_DIR.parents[1]` raises `IndexError` inside the Lambda package, and config paths are resolved from the repo. The config directory becomes overridable and defaults correctly inside the zip.
-- New recipes `just radar-lambda-build`, `radar-lambda-deploy`, `radar-lambda-smoke` mirroring the API's, bundling `radar`, `radar_db`, `config/settings.toml` and the prompt file; and a CI job that smoke-tests the radar zip in the AWS Lambda Python 3.14 arm64 base image.
+- New recipes `just lambda-build`, `lambda-deploy`, `lambda-smoke` taking a target (`api`, `radar` or `all`), the same for both Lambdas, bundling `radar`, `radar_db`, `config/settings.toml` and the prompt file; and a CI job that smoke-tests the radar zip in the AWS Lambda Python 3.14 arm64 base image.
 - README documents the by-hand AWS setup: function config, environment variables, role, timeout and the EventBridge schedule rule.
 - **Not changed:** the CLI behavior (`scan`, `feed`), the API Lambda, scoring/providers, and the egress allowlist. The function, role, schedule, secrets and DSQL grants are created by hand (no infrastructure as code).
 

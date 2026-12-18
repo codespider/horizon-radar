@@ -2,7 +2,7 @@
 
 ## Context
 
-`radar scan` (`radar.cli`) fetches HN stories, skips ones already stored, scores new ones through the NVIDIA → OpenRouter chain and, since `scanner-writes-postgres`, stores them in Postgres/DSQL through `radar_db`. It also writes a markdown report. The API already runs as a Lambda (zip built by `just lambda-build`, smoke-tested in the AWS base image, deployed by hand-created function + `just lambda-deploy`).
+`radar scan` (`radar.cli`) fetches HN stories, skips ones already stored, scores new ones through the NVIDIA → OpenRouter chain and, since `scanner-writes-postgres`, stores them in Postgres/DSQL through `radar_db`. It also writes a markdown report. The API already runs as a Lambda (zip built by `just lambda-build api`, smoke-tested in the AWS base image, deployed by hand-created function + `just lambda-deploy api`).
 
 What blocks running the scanner on Lambda, observed in the code:
 - `cli._scan` mixes scan logic with Typer output and `typer.Exit` (systemic failure; stale OpenRouter model check), so it cannot be called from a handler.
@@ -34,9 +34,9 @@ What blocks running the scanner on Lambda, observed in the code:
 
 5. **API keys from SSM Parameter Store.** The keys live in SecureString parameters `/codespider/radar/ingestion/openrouter-api-key` and `/codespider/radar/ingestion/nvidia-api-key`. One env var, `RADAR_SSM_PREFIX=/codespider/radar/ingestion`, enables it; the suffixes are fixed (`openrouter-api-key`, `nvidia-api-key`). At the start of every invocation (dry run included) the handler requests the missing keys in one `ssm:GetParameters(WithDecryption=True)` call and passes them to `Settings` as init values. Environment variables win, so local `.env` use and tests are unchanged, and unset prefix means no SSM call. No caching: the function runs about once a day. Errors name the parameter or the AWS error code only, never a value. IAM: `ssm:GetParameters` on the two parameter ARNs, plus `kms:Decrypt` only if the parameters use a customer-managed key (the default `aws/ssm` key needs nothing extra). Alternatives: plain Lambda env vars (readable by anyone with `lambda:GetFunctionConfiguration`) and the Lambda Parameters and Secrets extension layer (extra moving part for a daily job) — both rejected.
 
-6. **Packaging mirrors the API.** `just radar-lambda-build`: `uv export --package radar --frozen --no-dev --no-emit-workspace` → `uv pip install --target` with the same `lambda_platform`/`lambda_python` variables → copy `apps/radar/src/radar`, `libs/db/src/radar_db`, `apps/radar/config/settings.toml` and `apps/radar/config/prompt.md` into `build/radar-lambda/` (config under `config/`) → `build/radar-lambda.zip`. `typer` is installed though the handler does not use it (it is a radar dependency); the size cost is negligible. `just radar-lambda-deploy` uses `RADAR_LAMBDA_FUNCTION_NAME` (separate from the API's `LAMBDA_FUNCTION_NAME`) and `aws lambda update-function-code`.
+6. **Packaging mirrors the API.** `just lambda-build radar`: `uv export --package radar --frozen --no-dev --no-emit-workspace` → `uv pip install --target` with the same `lambda_platform`/`lambda_python` variables → copy `apps/radar/src/radar`, `libs/db/src/radar_db`, `apps/radar/config/settings.toml` and `apps/radar/config/prompt.md` into `build/radar-lambda/` (config under `config/`) → `build/radar-lambda.zip`. `typer` is installed though the handler does not use it (it is a radar dependency); the size cost is negligible. `just lambda-deploy radar` uses `RADAR_LAMBDA_FUNCTION_NAME` (the API's is `API_LAMBDA_FUNCTION_NAME`) and `aws lambda update-function-code`.
 
-7. **One smoke implementation, two targets.** The existing `lambda-smoke` body becomes a private recipe parameterised by zip, handler, event file and `-e` variables; `lambda-smoke` and `radar-lambda-smoke` call it. The radar event is `apps/radar/tests/events/dry_run.json`, with placeholder env (`DSQL_ENDPOINT`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`). The same AWS base-image digest is used.
+7. **One smoke implementation, two targets.** The existing `lambda-smoke` body becomes a private recipe parameterised by zip, handler, event file and `-e` variables; `just lambda-smoke api` and `radar` call it. The radar event is `apps/radar/tests/events/dry_run.json`, with placeholder env (`DSQL_ENDPOINT`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`). The same AWS base-image digest is used.
 
 8. **Runtime settings (by hand, documented):** runtime `python3.14`, arm64, handler `radar.lambda_handler.handler`, memory 512 MB, timeout 5–15 min (providers are called with a 30 s HTTP timeout and a story can fall through several candidates; `story_limit` is 3 today), no VPC (needs the public internet to reach HN/NVIDIA/OpenRouter and the public DSQL endpoint). Role: `dsql:DbConnect` on the cluster, `ssm:GetParameters` on the two parameters, logs. `DSQL_USER=radar_ingestion`, `DB_SCHEMA=radar`, `DSQL_ENDPOINT`. A timeout mid-scan is harmless: every story is committed individually and a rerun skips stored stories.
 
@@ -56,7 +56,7 @@ What blocks running the scanner on Lambda, observed in the code:
 
 1. Archive `scanner-writes-postgres` once its DSQL steps are done (this change builds on it).
 2. Create the function by hand (settings in decision 8), set env vars and the `radar_ingestion` DSQL role/IAM mapping.
-3. `RADAR_LAMBDA_FUNCTION_NAME=<fn> just radar-lambda-deploy`; invoke with `{"dry_run": true}`, then `{}` once and check the feed through the API.
+3. `RADAR_LAMBDA_FUNCTION_NAME=<fn> just lambda-deploy radar`; invoke with `{"dry_run": true}`, then `{}` once and check the feed through the API.
 4. Create the daily schedule. Rollback: disable the schedule and redeploy the previous zip; the table and API are unaffected.
 
 ## Open Questions

@@ -99,8 +99,10 @@ One-time, by hand, on the existing function:
 Ship a new version (uses your AWS profile/region):
 
 ```sh
-LAMBDA_FUNCTION_NAME=<function> just lambda-deploy   # builds build/lambda.zip, uploads, waits
+API_LAMBDA_FUNCTION_NAME=<function> just lambda-deploy api   # builds build/api-lambda.zip, uploads, waits
 ```
+
+Both Lambdas have the same commands, `just lambda-build|lambda-smoke|lambda-deploy [api|radar|all]` (default `all`). With both `API_LAMBDA_FUNCTION_NAME` and `RADAR_LAMBDA_FUNCTION_NAME` set, `just lambda-deploy` ships both; a missing variable fails before anything is built or uploaded.
 
 `DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
 
@@ -130,8 +132,8 @@ The API keys are read at the start of each invocation from SSM Parameter Store S
 Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
 
 ```sh
-RADAR_LAMBDA_FUNCTION_NAME=<function> just radar-lambda-deploy   # builds build/radar-lambda.zip, uploads, waits
-just radar-lambda-smoke                                           # optional: run the built zip in the Lambda image (needs Docker)
+RADAR_LAMBDA_FUNCTION_NAME=<function> just lambda-deploy radar   # builds build/radar-lambda.zip, uploads, waits
+just lambda-smoke radar                                           # optional: run the built zip in the Lambda image (needs Docker)
 ```
 
 After deploying, check the function without calling any provider or source:
