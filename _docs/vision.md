@@ -131,6 +131,25 @@ prompts and sources change.
 - Open: labeling is one person's taste today. Phase 4's per-user areas and
   prompts will need per-area labeled sets.
 
+### Feedback loop: thumbs up / down
+
+Hand-labeling doesn't scale, but reading the feed already is a judgment.
+Capture it:
+- Add thumbs up / thumbs down on each story in the feed, stored in the
+  database (one vote per story, changeable), keyed to the story and to the
+  `prompt_version` and model that scored it.
+- Votes are the labeled set that grows by itself: export them into the eval
+  data in `apps/radar/evals/` so the automated eval above runs on real
+  taste, not just the hand-labeled sets.
+- Next round of tuning uses them: compare votes against scores to find where
+  the prompt, per-model thresholds or `score_threshold` disagree with the
+  reader (high-scored thumbs-down, low-scored thumbs-up), then revise the
+  prompt and re-run the eval before shipping.
+- Open: the feed is read-only and unauthenticated today, so writing votes
+  needs a small authenticated endpoint (the React frontend or phase 4's
+  login may be the natural place); with several users, votes become
+  per-user.
+
 ## Open questions
 
 - Exact source list for phase 1.
