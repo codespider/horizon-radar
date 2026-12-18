@@ -1,12 +1,15 @@
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
+from api.page import CONTENT_SECURITY_POLICY, STATIC_DIR, render_page
 from api.repository import FeedRepository, PostgresFeedRepository, RankedStory
 from api.settings import get_settings
 from radar_db import ConfigError, check_configured
@@ -24,6 +27,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="radar api", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def get_repository() -> FeedRepository:
@@ -63,7 +67,19 @@ def render_text(stories: list[RankedStory]) -> str:
     return "\n".join(lines)
 
 
-@app.get("/", response_class=PlainTextResponse)
+@app.get("/", response_class=HTMLResponse)
+def ranked_page(repo: Repo, limit: Limit = 50, min_score: MinScore = None) -> HTMLResponse:
+    stories = _load(repo, limit, min_score)
+    return HTMLResponse(
+        render_page(stories, datetime.now(UTC)),
+        headers={
+            "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.get("/text", response_class=PlainTextResponse)
 def ranked_text(repo: Repo, limit: Limit = 50, min_score: MinScore = None) -> str:
     return render_text(_load(repo, limit, min_score))
 

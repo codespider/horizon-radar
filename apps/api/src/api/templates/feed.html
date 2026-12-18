@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Radar</title>
+  <link rel="stylesheet" href="/static/vendor/pico.min.css">
+  <link rel="stylesheet" href="/static/radar.css">
+</head>
+<body>
+<main class="container">
+  <header class="page-header">
+    <h1>Radar</h1>
+    <p>{% if stories %}{{ stories|length }} {{ "story" if stories|length == 1 else "stories" }} worth your time{% else %}Nothing yet{% endif %}</p>
+  </header>
+{% if stories %}
+  <ol class="feed">
+{% for s in stories %}
+    <li>
+      <article class="story">
+        <div class="badge {{ s.score|badge_class }}" title="score">{{ s.score }}</div>
+        <div class="story-body">
+          <h2>{% set link = s.url|safe_url %}{% if link %}<a href="{{ link }}" rel="noopener noreferrer">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}{% set host = s.url|domain %}{% if host %} <span class="domain">({{ host }})</span>{% endif %}</h2>
+          <p class="why">{{ s.reasoning }}</p>
+          <p class="meta">
+            {%- set thread = s|discussion_url -%}
+            {%- if s.points is not none %}{{ s.points }} points · {% endif -%}
+            {%- if s.comments is not none %}{% if thread %}<a href="{{ thread }}" rel="noopener noreferrer">{{ s.comments }} comments</a>{% else %}{{ s.comments }} comments{% endif %} · {% endif -%}
+            <time datetime="{{ s.scored_at.isoformat() }}" title="{{ s.scored_at.isoformat() }}">{{ s.scored_at|age(now) }}</time>
+          </p>
+          <p class="foot">{{ s.provider }}:{{ s.model }}{% if s.prompt_version %} · prompt {{ s.prompt_version }}{% endif %}</p>
+        </div>
+      </article>
+    </li>
+{% endfor %}
+  </ol>
+{% else %}
+  <p class="empty">No stories yet.</p>
+{% endif %}
+</main>
+</body>
+</html>

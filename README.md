@@ -60,7 +60,7 @@ just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zi
 
 ## API (FastAPI on AWS Lambda) — POC
 
-`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. Both list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
+`apps/api` serves the ranked stories from Postgres: `GET /` (an HTML page: Jinja2 templates styled with the vendored [Pico CSS](apps/api/src/api/static/vendor/README.md), light and dark, no JavaScript), `GET /text` (the same list as plain text; this was `GET /` before, so anything that curls `/` for text must use `/text`), `GET /feed` (JSON, `?limit=1..200`, the stable contract for any other frontend), `GET /health`, and `/static/*` (the page's stylesheets, so the Lambda must be reachable at that path behind CloudFront). The list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
 
 ### Local (Docker Postgres)
 
@@ -68,7 +68,7 @@ just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zi
 just db-up        # Postgres 16 on 127.0.0.1:5433
 just db-schema    # create ranked_stories (re-runnable)
 just db-seed      # dummy stories (re-runnable)
-just api-dev      # http://127.0.0.1:8000/  and /feed
+just api-dev      # http://127.0.0.1:8000/ (page), /text and /feed
 ```
 
 Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest`.

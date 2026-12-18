@@ -1,0 +1,65 @@
+/* Radar's own styles, layered on Pico CSS (vendor/pico.min.css). Pico supplies the
+   typography, cards (<article>) and the light and dark themes; this file adds the
+   score badge and a few spacing details. Colors use Pico's variables so both
+   themes stay consistent. */
+
+:root {
+  --radar-hi-bg: #d9f5e3;
+  --radar-hi-fg: #0d5a2a;
+  --radar-mid-bg: #fdecc8;
+  --radar-mid-fg: #7a4a00;
+  --radar-lo-bg: var(--pico-muted-border-color);
+  --radar-lo-fg: var(--pico-muted-color);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --radar-hi-bg: #12351f;
+    --radar-hi-fg: #8ae0a8;
+    --radar-mid-bg: #3b2d0c;
+    --radar-mid-fg: #f0c674;
+  }
+}
+
+main.container { max-width: 760px; }
+
+.page-header { margin: 2rem 0 1.5rem; }
+.page-header h1 { margin-bottom: .25rem; }
+.page-header p { margin: 0; color: var(--pico-muted-color); }
+
+.feed { list-style: none; margin: 0; padding: 0; }
+.feed > li { margin: 0; padding: 0; }
+
+.story { display: flex; gap: 1rem; align-items: flex-start; }
+.story-body { min-width: 0; flex: 1; }
+
+.badge {
+  flex: none;
+  min-width: 3rem;
+  padding: .3rem .5rem;
+  border-radius: var(--pico-border-radius);
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.badge.hi { background: var(--radar-hi-bg); color: var(--radar-hi-fg); }
+.badge.mid { background: var(--radar-mid-bg); color: var(--radar-mid-fg); }
+.badge.lo { background: var(--radar-lo-bg); color: var(--radar-lo-fg); }
+
+.story h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.story h2 a { text-decoration: none; color: var(--pico-color); }
+.story h2 a:hover { text-decoration: underline; }
+.domain { color: var(--pico-muted-color); font-weight: 400; font-size: .85rem; }
+
+.why { margin: .35rem 0 0; color: var(--pico-muted-color); }
+.meta { margin: .6rem 0 0; font-size: .85rem; color: var(--pico-muted-color); }
+.meta a { color: var(--pico-primary); }
+.foot { margin: .35rem 0 0; font-size: .75rem; opacity: .75; overflow-wrap: anywhere; }
+
+.empty { text-align: center; padding: 3rem 0; color: var(--pico-muted-color); }
