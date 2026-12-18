@@ -6,6 +6,10 @@
 # A separate file from .env on purpose, so the API keys never reach recipes or the aws CLI.
 set dotenv-filename := ".env.deploy"
 
+# Every recipe ignores personal uv config. A global `exclude-newer` otherwise gets written
+# into uv.lock under [options], and CI (which has none) then fails `uv lock --check`.
+export UV_CONFIG_FILE := "/dev/null"
+
 default:
     @just --list
 
