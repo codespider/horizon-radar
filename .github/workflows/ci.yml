@@ -65,6 +65,9 @@ jobs:
           REQUIRE_DB_TESTS: "1"
         run: uv run pytest
 
+      - name: Build distributions
+        run: uv build --all-packages
+
   lambda-smoke:
     name: lambda smoke (arm64)
     runs-on: ubuntu-24.04-arm
