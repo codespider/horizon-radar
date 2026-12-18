@@ -1,13 +1,26 @@
+import os
+
 import httpx
+import psycopg
 import pytest
 import respx
+from fakes import FakeStoryRepository
 from typer.testing import CliRunner
 
 import radar.cli as cli_module
 from radar.cli import app
 from radar.settings import Settings
+from radar.store import Store
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def memory_store(monkeypatch):
+    """One in-memory repository per test, shared across CLI invocations like a database."""
+    repo = FakeStoryRepository()
+    monkeypatch.setattr(Store, "open", classmethod(lambda cls, settings: cls(repo)))
+    return repo
 
 OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
@@ -49,7 +62,8 @@ def _settings(
         openrouter_api_key="test-key",
         nvidia_api_key="test-nvidia-key",
         output_dir=tmp_path / "output",
-        db_path=tmp_path / "data" / "radar.sqlite",
+        database_url=None,
+        dsql_endpoint=None,
         prompt_path=prompt_path,
         radar={"score_threshold": score_threshold, "story_limit": story_limit},
         sources={"hackernews": {"enabled": True, "backend": hn_backend, "base_url": ALGOLIA_BASE_URL}},
@@ -378,16 +392,64 @@ def test_feed_reads_store_without_network_and_honours_threshold(tmp_path, monkey
     assert "Low" not in lowered.output
 
 
+@respx.mock
 @pytest.mark.parametrize("command", ["scan", "feed"])
-def test_corrupt_database_fails_loudly_and_is_not_recreated(tmp_path, monkeypatch, command):
-    settings = _settings(tmp_path)
-    settings.db_path.parent.mkdir(parents=True)
-    settings.db_path.write_bytes(b"not a sqlite database" * 100)
-    before = settings.db_path.read_bytes()
-    monkeypatch.setattr(cli_module, "get_settings", lambda: settings)
+def test_no_database_configured_fails_before_any_network_call(tmp_path, monkeypatch, command):
+    # Store.open is not patched here: the real one must reject empty settings.
+    monkeypatch.undo()
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
+
+    result = runner.invoke(app, [command])  # respx.mock: any HTTP call fails the test
+
+    assert result.exit_code == 1
+    assert "Database not configured" in result.output
+
+
+@respx.mock
+@pytest.mark.parametrize("command", ["scan", "feed"])
+def test_unreachable_database_fails_without_leaking_details(tmp_path, monkeypatch, command):
+    def boom(cls, settings):
+        raise psycopg.OperationalError("connection to 10.1.2.3 user admin password=sekret failed")
+
+    monkeypatch.setattr(Store, "open", classmethod(boom))
+    monkeypatch.setattr(cli_module, "get_settings", lambda: _settings(tmp_path))
 
     result = runner.invoke(app, [command])
 
     assert result.exit_code == 1
-    assert "Cannot open database" in result.output
-    assert settings.db_path.read_bytes() == before
+    assert "Cannot connect to the database" in result.output
+    assert "10.1.2.3" not in result.output and "sekret" not in result.output
+
+
+@respx.mock
+@pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
+def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import psycopg
+
+    url = os.environ["TEST_DATABASE_URL"]
+    with psycopg.connect(url, autocommit=True) as conn:
+        conn.execute("DROP TABLE IF EXISTS ranked_stories")
+        conn.execute((Path(__file__).parents[3] / "libs/db/sql/schema.sql").read_text())
+    monkeypatch.undo()  # use the real Store.open
+    settings = _settings(tmp_path)
+    settings.database_url = url
+    monkeypatch.setattr(cli_module, "get_settings", lambda: settings)
+
+    _mock_hn(_hit("1", "Useful"), _hit("2", "Meh"))
+    respx.post(CHAT_URL).mock(side_effect=[_chat(95), _chat(10)])
+    first = runner.invoke(app, ["scan"])
+    assert first.exit_code == 0, first.output
+    assert "Scored 2/2 stories, 1 useful." in first.output
+
+    respx.reset()
+    _mock_hn(_hit("1", "Useful"), _hit("2", "Meh"))
+    chat = respx.post(CHAT_URL).mock(side_effect=[])
+    second = runner.invoke(app, ["scan"])
+    assert second.exit_code == 0, second.output
+    assert chat.call_count == 0
+    assert "Skipped 2 already scored." in second.output
+
+    with psycopg.connect(url) as conn:
+        assert conn.execute("SELECT count(*) FROM ranked_stories").fetchone()[0] == 2

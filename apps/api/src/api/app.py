@@ -1,17 +1,29 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
-from api.db import ConfigError
 from api.repository import FeedRepository, PostgresFeedRepository, RankedStory
 from api.settings import get_settings
+from radar_db import ConfigError, check_configured
 
 logger = logging.getLogger("api")
 
-app = FastAPI(title="radar api")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    # Fail fast on a missing database config (cold start / server start), but do
+    # not connect: DSQL tokens are short-lived, so each request connects itself.
+    check_configured(get_settings())
+    yield
+
+
+app = FastAPI(title="radar api", lifespan=lifespan)
 
 
 def get_repository() -> FeedRepository:
@@ -20,11 +32,14 @@ def get_repository() -> FeedRepository:
 
 Repo = Annotated[FeedRepository, Depends(get_repository)]
 Limit = Annotated[int, Query(ge=1, le=200)]
+MinScore = Annotated[int | None, Query(ge=0, le=100)]
 
 
-def _load(repo: FeedRepository, limit: int) -> list[RankedStory]:
+def _load(repo: FeedRepository, limit: int, min_score: int | None) -> list[RankedStory]:
+    if min_score is None:
+        min_score = get_settings().score_threshold
     try:
-        return repo.list_ranked(limit)
+        return repo.list_ranked(limit, min_score)
     except (psycopg.Error, ConfigError, OSError) as exc:
         # The detail goes to the private logs only (never the response). The
         # DSQL token is a connect password and is not part of driver errors.
@@ -49,13 +64,13 @@ def render_text(stories: list[RankedStory]) -> str:
 
 
 @app.get("/", response_class=PlainTextResponse)
-def ranked_text(repo: Repo, limit: Limit = 50) -> str:
-    return render_text(_load(repo, limit))
+def ranked_text(repo: Repo, limit: Limit = 50, min_score: MinScore = None) -> str:
+    return render_text(_load(repo, limit, min_score))
 
 
 @app.get("/feed")
-def ranked_json(repo: Repo, limit: Limit = 50) -> list[RankedStory]:
-    return _load(repo, limit)
+def ranked_json(repo: Repo, limit: Limit = 50, min_score: MinScore = None) -> list[RankedStory]:
+    return _load(repo, limit, min_score)
 
 
 @app.get("/health")

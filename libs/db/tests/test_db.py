@@ -1,8 +1,8 @@
 import psycopg
 import pytest
 
-from api import db
-from api.settings import Settings
+from radar_db import db
+from radar_db.settings import DbSettings as Settings
 
 
 class FakeDsql:
@@ -71,3 +71,15 @@ def test_token_is_not_logged(captured, caplog):
     caplog.set_level("DEBUG")
     db.connect(Settings(dsql_endpoint="e", dsql_region="r"), dsql_client=lambda r: fake)
     assert "TOKEN" not in caplog.text
+
+
+def test_check_configured_accepts_either_mode_without_connecting(captured):
+    db.check_configured(Settings(database_url="postgresql://u:p@localhost/db"))
+    db.check_configured(Settings(dsql_endpoint="e.dsql.r.on.aws"))
+    assert captured == {}
+
+
+def test_check_configured_rejects_empty_settings(captured):
+    with pytest.raises(db.ConfigError):
+        db.check_configured(Settings())
+    assert captured == {}

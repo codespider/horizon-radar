@@ -1,26 +1,14 @@
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from radar_db import DbSettings
 
 
-class Settings(BaseSettings):
-    """Connection mode is chosen by what is configured: a plain URL (local
-    Postgres) wins; otherwise a DSQL endpoint (IAM token auth)."""
+class Settings(DbSettings):
+    """DB connection fields come from radar_db. The threshold decides which
+    stored stories the feed shows (score > threshold); keep it in step with
+    radar's `score_threshold` if you want the web view to match `radar feed`."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
-
-    database_url: str | None = None
-    dsql_endpoint: str | None = None
-    # Schema holding ranked_stories (local Docker uses public; DSQL uses radar).
-    db_schema: str = "public"
-    # "admin" uses the admin token (needs dsql:DbConnectAdmin); any other name is a
-    # custom database role and uses the normal token (needs dsql:DbConnect).
-    dsql_user: str = "admin"
-    # Lambda sets AWS_REGION itself; DSQL_REGION overrides it.
-    dsql_region: str | None = Field(
-        default=None, validation_alias=AliasChoices("DSQL_REGION", "AWS_REGION")
-    )
+    score_threshold: int = 50
 
 
 @lru_cache

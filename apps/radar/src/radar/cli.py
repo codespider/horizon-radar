@@ -1,9 +1,9 @@
 import logging
-import sqlite3
 from collections.abc import Callable
 from datetime import date
 
 import httpx
+import psycopg
 import typer
 
 from radar.evaluator import evaluate_story
@@ -15,6 +15,7 @@ from radar.settings import Settings, get_settings
 from radar.sources.hackernews import HackerNewsSource
 from radar.store import Store, has_usable_external_id
 from radar.writer import write_report
+from radar_db import ConfigError
 
 app = typer.Typer()
 
@@ -81,12 +82,17 @@ def _check_openrouter_models_are_free(settings: Settings, openrouter_free_models
 
 
 def _open_store(settings: Settings) -> Store:
+    # Connect before fetching sources or calling any model. Messages never echo
+    # driver errors: they can carry hosts, users or tokens.
     try:
-        return Store.open(settings.db_path)
-    except sqlite3.DatabaseError as exc:
+        return Store.open(settings)
+    except ConfigError as exc:
+        typer.secho(f"Database not configured: {exc}", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    except psycopg.Error as exc:
         typer.secho(
-            f"Cannot open database {settings.db_path}: {exc}. "
-            "Fix or remove the file; it will not be recreated automatically.",
+            f"Cannot connect to the database ({type(exc).__name__}). "
+            "Check DATABASE_URL or DSQL_ENDPOINT and that the database is running.",
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)
@@ -195,7 +201,7 @@ def feed(
             f"    source: {story.source} | points: {_dash(story.points)} | "
             f"comments: {_dash(story.comments)}"
         )
-        typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at}")
+        typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at.isoformat()}")
     if not rows:
         typer.echo(f"No stories with score > {threshold}.")
 

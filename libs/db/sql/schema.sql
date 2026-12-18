@@ -1,8 +1,8 @@
--- Ranked stories read model. Runs unchanged on local Postgres and Aurora DSQL:
--- no foreign keys, sequences, triggers or indexes. Safe to re-run.
+-- Ranked stories: every scored story (any score), one row per (source, external_id).
+-- Consumers apply the score threshold when reading.
+-- Runs unchanged on local Postgres and Aurora DSQL: no foreign keys, sequences, triggers or secondary indexes. Safe to re-run.
 -- On Aurora DSQL, run this as a single statement (one DDL per transaction).
 CREATE TABLE IF NOT EXISTS ranked_stories (
-    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     source      text NOT NULL,
     external_id text NOT NULL,
     title       text NOT NULL,
@@ -13,5 +13,6 @@ CREATE TABLE IF NOT EXISTS ranked_stories (
     reasoning   text NOT NULL,
     provider    text NOT NULL,
     model       text NOT NULL,
-    scored_at   timestamptz NOT NULL
+    scored_at   timestamptz NOT NULL,
+    PRIMARY KEY (source, external_id)
 );

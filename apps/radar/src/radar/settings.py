@@ -9,6 +9,8 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
+from radar_db import DbSettings
+
 PACKAGE_DIR = Path(__file__).resolve().parent
 APP_DIR = PACKAGE_DIR.parents[1]
 REPO_ROOT = APP_DIR.parents[1]
@@ -54,7 +56,7 @@ class LLMConfig(BaseModel):
     openrouter: LLMProviderConfig
 
 
-class Settings(BaseSettings):
+class Settings(DbSettings):
     model_config = SettingsConfigDict(
         env_file=DEFAULT_ENV_PATH,
         env_file_encoding="utf-8",
@@ -82,7 +84,6 @@ class Settings(BaseSettings):
     # These intentionally keep code defaults — see config/settings.toml's
     # comment on why they're not meant to live there.
     output_dir: Path = Path("output")
-    db_path: Path = Path("data/radar.sqlite")
     prompt_path: Path = DEFAULT_PROMPT_PATH
 
     @classmethod

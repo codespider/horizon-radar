@@ -124,7 +124,7 @@ db-down:
 
 # Create the ranked_stories table in local Postgres (re-runnable)
 db-schema:
-    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar < apps/api/sql/schema.sql
+    docker compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar < libs/db/sql/schema.sql
 
 # Load dummy ranked stories into local Postgres (re-runnable)
 db-seed:
@@ -141,8 +141,11 @@ api-dev:
 # Match these to the existing function (Runtime / Architecture in the console)
 lambda_python := env_var_or_default("LAMBDA_PYTHON", "3.14")
 lambda_platform := env_var_or_default("LAMBDA_PLATFORM", "aarch64-manylinux_2_28")
+# Must match lambda_platform; the image is AWS's Python 3.14 Lambda base (pinned by digest).
+lambda_docker_platform := env_var_or_default("LAMBDA_DOCKER_PLATFORM", "linux/arm64")
+lambda_image := "public.ecr.aws/lambda/python:3.14@sha256:ac9733382b5be786342d4b61733b9ffac44c1d8868158137052ac542b20437f7"
 
-# Build build/lambda.zip: locked deps as Linux wheels (works from macOS) + the api package
+# Build build/lambda.zip: locked deps as Linux wheels (works from macOS) + the api and radar_db packages
 lambda-build:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -154,9 +157,34 @@ lambda-build:
         --python-platform {{lambda_platform}} --python-version {{lambda_python}} \
         --only-binary :all: -r build/requirements.txt
     cp -R apps/api/src/api build/lambda/api
+    cp -R libs/db/src/radar_db build/lambda/radar_db
     find build/lambda -name __pycache__ -type d -prune -exec rm -rf {} +
     (cd build/lambda && zip -qr ../lambda.zip .)
     ls -lh build/lambda.zip
+
+# Run build/lambda.zip in AWS's Lambda base image and invoke GET /health (needs Docker; native on arm64)
+lambda-smoke: lambda-build
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name=radar-lambda-smoke
+    rm -rf build/smoke && mkdir -p build/smoke
+    unzip -q build/lambda.zip -d build/smoke
+    docker rm -f "$name" >/dev/null 2>&1 || true
+    trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+    docker run -d --rm --name "$name" --platform {{lambda_docker_platform}} \
+        -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws -p 127.0.0.1:9000:8080 -v "$PWD/build/smoke:/var/task:ro" \
+        {{lambda_image}} api.lambda_handler.handler >/dev/null
+    url=http://127.0.0.1:9000/2015-03-31/functions/function/invocations
+    response=""
+    for _ in $(seq 1 30); do
+        if response="$(curl -fsS -X POST "$url" -d @apps/api/tests/events/health.json 2>/dev/null)"; then
+            break
+        fi
+        sleep 1
+    done
+    echo "$response"
+    python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["statusCode"]==200 and json.loads(r["body"])=={"status":"ok"}, r' "$response"
+    echo "Lambda smoke test passed"
 
 # Build and upload to the existing function: LAMBDA_FUNCTION_NAME=my-fn just lambda-deploy
 lambda-deploy: lambda-build
@@ -169,3 +197,4 @@ lambda-deploy: lambda-build
         --query '[FunctionName,LastModified,CodeSize]' --output text
     aws lambda wait function-updated --function-name "$LAMBDA_FUNCTION_NAME"
     echo "Deployed $LAMBDA_FUNCTION_NAME"
+

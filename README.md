@@ -12,8 +12,10 @@ for how other languages plug in later.
 
 ```
 apps/radar/   CLI that scans content sources, scores relevance via free LLM
-              providers, stores every scored story in a local SQLite file, and writes
+              providers, stores every scored story in Postgres, and writes
               useful ones to a dated markdown report
+apps/api/     Read-only HTTP API (FastAPI on AWS Lambda) serving the ranked stories
+libs/db/      Shared Postgres / Aurora DSQL layer (settings, connection, schema, repository)
 _docs/        ADRs, design docs, and per-app PRDs
 ```
 
@@ -26,6 +28,11 @@ just sync               # uv sync --all-packages
 
 ## Usage
 
+`radar` needs a database: start local Postgres first (`just db-up db-schema`) and set
+`DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar` in `.env`, or point it at Aurora DSQL
+with `DSQL_ENDPOINT` (+ `DSQL_USER`, `DB_SCHEMA`; see the API section). With neither set, `scan`
+and `feed` exit with a configuration error before doing anything else.
+
 ```
 just run-radar scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
 just run-radar feed               # print stored stories above the score threshold (no LLM calls)
@@ -33,11 +40,11 @@ just run-radar feed --threshold 50  # same, with a different threshold (no resca
 just run-radar list-free-models   # list OpenRouter's current free-tier catalog
 ```
 
-Scored stories are stored in `data/radar.sqlite` (relative to the working directory, gitignored;
-override with the `DB_PATH` env var). Every scored story is kept, including ones under the
+Scored stories are stored in the `ranked_stories` table, one row per `(source, external_id)`. Every scored story is kept, including ones under the
 threshold; the threshold is applied when reading. A re-run of `scan` does not re-score stories
 already stored, and the markdown report is regenerated from the stored feed, so it includes
-stories scored in earlier runs. See `_docs/prds/radar/PRD-persistence.md`.
+stories scored in earlier runs. The earlier `data/radar.sqlite` is no longer used and is not
+imported; delete it (stories get re-scored once).
 
 Non-secret config (which sources/providers/models, score threshold, story limit) lives in
 `apps/radar/config/settings.toml` — see `_docs/prds/radar/PRD.md` for the design behind it.
@@ -53,7 +60,7 @@ just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zi
 
 ## API (FastAPI on AWS Lambda) — POC
 
-`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. `radar scan` still uses SQLite; the API reads dummy data for now.
+`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. Both list endpoints show only stories with `score > SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
 
 ### Local (Docker Postgres)
 
@@ -64,13 +71,15 @@ just db-seed      # dummy stories (re-runnable)
 just api-dev      # http://127.0.0.1:8000/  and /feed
 ```
 
-Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest apps/api`.
+Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest`.
 
 ### Aurora DSQL (by hand, no migrations yet)
 
-Run `apps/api/sql/schema.sql`, then `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
+Run `libs/db/sql/schema.sql`, then (optionally) `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
 
-Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`.
+**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then the new `schema.sql` (primary key `(source, external_id)`). Locally: `docker compose down -v` then `just db-up db-schema`.
+
+Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`, and a `radar_scanner` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).
 
 ### Lambda
 
@@ -81,6 +90,7 @@ One-time, by hand, on the existing function:
 | Runtime / architecture | `python3.14` / `arm64` (override build with `LAMBDA_PYTHON`, `LAMBDA_PLATFORM`, e.g. `x86_64-manylinux_2_28`) |
 | Handler | `api.lambda_handler.handler` |
 | Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_app`, `DB_SCHEMA=radar` (`DSQL_REGION` optional; defaults to `AWS_REGION`) |
+| Optional | `SCORE_THRESHOLD` (default 50) |
 | Role permission | `dsql:DbConnect` on the cluster ARN (least privilege). Without `DSQL_USER` the app logs in as `admin` and needs `dsql:DbConnectAdmin` instead |
 | Timeout | 10 s or more |
 
@@ -93,3 +103,5 @@ LAMBDA_FUNCTION_NAME=<function> just lambda-deploy   # builds build/lambda.zip, 
 `DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
 
 Do not set `DATABASE_URL` on the Lambda; it would override DSQL.
+
+Startup checks that `DATABASE_URL` or `DSQL_ENDPOINT` is set (no connection is made). If neither is, every invocation, `/health` included, fails with a configuration error in the logs.

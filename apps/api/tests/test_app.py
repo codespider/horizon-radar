@@ -4,9 +4,11 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
+import api.app as app_module
 from api.app import app, get_repository
-from api.db import ConfigError
 from api.repository import RankedStory
+from api.settings import Settings
+from radar_db import ConfigError
 
 
 def _story(score: int, n: int = 0, url: str | None = "https://example.com/x") -> RankedStory:
@@ -22,18 +24,22 @@ class FakeRepo:
         self.stories = stories
         self.error = error
         self.limits: list[int] = []
+        self.min_scores: list[int] = []
 
-    def list_ranked(self, limit: int) -> list[RankedStory]:
+    def list_ranked(self, limit: int, min_score: int) -> list[RankedStory]:
         self.limits.append(limit)
+        self.min_scores.append(min_score)
         if self.error:
             raise self.error
-        ranked = sorted(self.stories, key=lambda s: (s.score, s.scored_at), reverse=True)
+        kept = [s for s in self.stories if s.score > min_score]
+        ranked = sorted(kept, key=lambda s: (s.score, s.scored_at), reverse=True)
         return ranked[:limit]
 
 
 @pytest.fixture
-def client_with():
-    def make(repo: FakeRepo) -> TestClient:
+def client_with(monkeypatch):
+    def make(repo: FakeRepo, threshold: int = 0) -> TestClient:
+        monkeypatch.setattr(app_module, "get_settings", lambda: Settings(score_threshold=threshold))
         app.dependency_overrides[get_repository] = lambda: repo
         return TestClient(app)
 
@@ -102,3 +108,23 @@ def test_db_failure_is_503_without_details(client_with, error):
 def test_health_does_not_touch_the_database(client_with):
     resp = client_with(FakeRepo([], error=psycopg.OperationalError("down"))).get("/health")
     assert resp.status_code == 200
+
+
+def test_below_threshold_story_is_hidden_by_default(client_with):
+    client = client_with(FakeRepo([_story(90), _story(30)]), threshold=50)
+    assert [s["score"] for s in client.get("/feed").json()] == [90]
+
+
+def test_equal_score_is_excluded(client_with):
+    assert client_with(FakeRepo([_story(50)]), threshold=50).get("/feed").json() == []
+
+
+def test_min_score_override(client_with):
+    client = client_with(FakeRepo([_story(90), _story(30)]), threshold=50)
+    assert [s["score"] for s in client.get("/feed?min_score=20").json()] == [90, 30]
+    assert "Story 30" in client.get("/?min_score=20").text
+
+
+@pytest.mark.parametrize("value", ["101", "-1", "abc"])
+def test_invalid_min_score_rejected(client_with, value):
+    assert client_with(FakeRepo([])).get(f"/feed?min_score={value}").status_code == 422
