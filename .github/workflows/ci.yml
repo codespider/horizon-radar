@@ -86,6 +86,31 @@ jobs:
       - name: Build the zip and invoke it in the Lambda image
         run: uvx --from rust-just@1.59.0 just lambda-smoke
 
+  radar-lambda-smoke:
+    name: radar lambda smoke (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.17"
+          python-version: "3.14"
+          enable-cache: false
+
+      # prompt.md is a gitignored personal file; the build needs one to exist.
+      - name: Use the example prompt
+        run: cp apps/radar/config/prompt.example.md apps/radar/config/prompt.md
+
+      # Builds build/radar-lambda.zip exactly as a deploy would, runs it in AWS's
+      # Lambda base image and invokes the dry-run event (no database, no network).
+      - name: Build the zip and invoke it in the Lambda image
+        run: uvx --from rust-just@1.59.0 just radar-lambda-smoke
+
   secrets:
     name: gitleaks
     runs-on: ubuntu-latest
