@@ -1,0 +1,26 @@
+# Checks run on `git push`, not on commit. Install with:
+#   uvx pre-commit install   (or: just hooks)
+default_install_hook_types: [pre-push]
+default_stages: [pre-push]
+
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks (just secrets)
+        entry: just secrets
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: sast
+        name: ruff + semgrep (just sast)
+        entry: just sast
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: zizmor
+        name: zizmor (just zizmor)
+        entry: just zizmor
+        language: system
+        pass_filenames: false
+        always_run: true
