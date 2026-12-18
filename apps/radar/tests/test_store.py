@@ -20,7 +20,7 @@ def _scored(external_id="1", score=90, points=10, title="T", source="hackernews"
     return ScoredStory(
         story=Story(source=source, external_id=external_id, title=title,
                     url=f"https://{external_id}.example.com", points=points, comments=2),
-        score=RelevanceScore(score=score, is_useful=score > 50, reasoning="because"),
+        score=RelevanceScore(score=score, is_useful=score >= 50, reasoning="because"),
         provider="openrouter",
         model="free/model-a:free",
     )
@@ -86,10 +86,10 @@ def test_refresh_updates_metadata_and_leaves_score_untouched(store):
     assert (row.scored.provider, row.scored.model) == ("openrouter", "free/model-a:free")
 
 
-def test_threshold_is_exclusive_and_ordering_is_score_desc(store):
+def test_threshold_is_inclusive_and_ordering_is_score_desc(store):
     for i, score in enumerate([80, 90, 85]):
         store.save(_scored(str(i), score=score))
-    assert [r.scored.score.score for r in store.list_feed(threshold=80)] == [90, 85]
+    assert [r.scored.score.score for r in store.list_feed(threshold=80)] == [90, 85, 80]
 
 
 @pytest.mark.parametrize("blank", ["", "   "])

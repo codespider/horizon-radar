@@ -77,7 +77,7 @@ def _hit(object_id: str, title: str) -> dict:
 
 
 def _chat(score: int, reasoning: str = "r") -> httpx.Response:
-    content = f'{{"score": {score}, "is_useful": {str(score > 50).lower()}, "reasoning": "{reasoning}"}}'
+    content = f'{{"score": {score}, "is_useful": {str(score >= 50).lower()}, "reasoning": "{reasoning}"}}'
     return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
 
 

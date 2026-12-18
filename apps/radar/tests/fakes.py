@@ -30,6 +30,6 @@ class FakeStoryRepository:
             )
 
     def list_ranked(self, limit=None, min_score=None) -> list[RankedStory]:
-        rows = [r for r in self.rows.values() if min_score is None or r.score > min_score]
+        rows = [r for r in self.rows.values() if min_score is None or r.score >= min_score]
         rows.sort(key=lambda r: (r.score, r.scored_at), reverse=True)
         return rows[:limit]

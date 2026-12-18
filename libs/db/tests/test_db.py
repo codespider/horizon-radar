@@ -18,6 +18,15 @@ class FakeDsql:
         return "TOKEN"
 
 
+@pytest.fixture(autouse=True)
+def isolated_env(monkeypatch, tmp_path):
+    """DbSettings reads ./.env and the process env; a developer's local DATABASE_URL
+    must not leak into tests about what is (not) configured."""
+    monkeypatch.chdir(tmp_path)
+    for name in ("DATABASE_URL", "DSQL_ENDPOINT", "DB_SCHEMA", "DSQL_USER", "DSQL_REGION", "AWS_REGION"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def captured(monkeypatch):
     seen: dict = {}

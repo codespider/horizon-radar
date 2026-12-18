@@ -60,7 +60,7 @@ def _dash(value: object) -> str:
 @app.command()
 def feed(
     threshold: int | None = typer.Option(
-        None, "--threshold", help="Minimum score (exclusive); defaults to radar.score_threshold."
+        None, "--threshold", help="Minimum score (inclusive); defaults to radar.score_threshold."
     ),
 ) -> None:
     settings = get_settings()
@@ -83,7 +83,7 @@ def feed(
         )
         typer.echo(f"    model: {item.provider}:{item.model} | scored_at: {row.scored_at.isoformat()}")
     if not rows:
-        typer.echo(f"No stories with score > {threshold}.")
+        typer.echo(f"No stories with score >= {threshold}.")
 
 
 @app.command("list-free-models")

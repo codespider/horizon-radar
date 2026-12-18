@@ -94,10 +94,10 @@ def test_ordering_score_then_scored_at(repo):
     assert [s.external_id for s in repo.list_ranked()] == ["b", "c", "a"]
 
 
-def test_min_score_is_exclusive_and_limit_applies(repo):
+def test_min_score_is_inclusive_and_limit_applies(repo):
     for i, score in enumerate([50, 51, 60, 70]):
         repo.save(story(str(i), score=score))
-    assert [s.score for s in repo.list_ranked(min_score=50)] == [70, 60, 51]
+    assert [s.score for s in repo.list_ranked(min_score=50)] == [70, 60, 51, 50]
     assert [s.score for s in repo.list_ranked(limit=2, min_score=50)] == [70, 60]
 
 

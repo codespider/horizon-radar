@@ -31,7 +31,7 @@ class FakeRepo:
         self.min_scores.append(min_score)
         if self.error:
             raise self.error
-        kept = [s for s in self.stories if s.score > min_score]
+        kept = [s for s in self.stories if s.score >= min_score]
         ranked = sorted(kept, key=lambda s: (s.score, s.scored_at), reverse=True)
         return ranked[:limit]
 
@@ -115,8 +115,8 @@ def test_below_threshold_story_is_hidden_by_default(client_with):
     assert [s["score"] for s in client.get("/feed").json()] == [90]
 
 
-def test_equal_score_is_excluded(client_with):
-    assert client_with(FakeRepo([_story(50)]), threshold=50).get("/feed").json() == []
+def test_equal_score_is_included(client_with):
+    assert [s["score"] for s in client_with(FakeRepo([_story(50), _story(49)]), threshold=50).get("/feed").json()] == [50]
 
 
 def test_min_score_override(client_with):

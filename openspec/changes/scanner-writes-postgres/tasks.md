@@ -5,12 +5,12 @@
 - [x] 1.1 Create workspace member `libs/db` (package `radar-db`, import `radar_db`, deps `psycopg[binary]`, `boto3`, `pydantic`, `pydantic-settings`); add it to root `[tool.uv.workspace]` and ruff `src`; verify `uv sync --all-packages` and `uv lock --check` pass
 - [x] 1.2 Move `DbSettings`, `connect()` and `ConfigError` from `apps/api` into `radar_db`, and move `test_db.py` with them; verify the three connection-mode tests pass and no token is logged
 - [x] 1.3 Move `sql/schema.sql` to `libs/db/sql/schema.sql` with primary key `(source, external_id)` and no `id` column; update `just db-schema` and `seed.sql` (conflict target `(source, external_id)`); verify running schema and seed twice succeeds on local Postgres
-- [x] 1.4 Implement `RankedStory` and `StoryRepository` (`list_ranked(limit, min_score)`, `has_story`, `save`, `refresh`); verify Postgres integration tests (skipped without `TEST_DATABASE_URL`) cover: save then read back intact, double save keeps one row, refresh changes only metadata, same external id in two sources, below-threshold row stored, ordering `score DESC, scored_at DESC`, `score > min_score` excludes equal
+- [x] 1.4 Implement `RankedStory` and `StoryRepository` (`list_ranked(limit, min_score)`, `has_story`, `save`, `refresh`); verify Postgres integration tests (skipped without `TEST_DATABASE_URL`) cover: save then read back intact, double save keeps one row, refresh changes only metadata, same external id in two sources, below-threshold row stored, ordering `score DESC, scored_at DESC`, `score >= min_score` includes equal
 
 ## 2. API on the shared library
 
 - [x] 2.1 Make `api.settings.Settings` extend `DbSettings`, add `score_threshold` (env `SCORE_THRESHOLD`, default 50), import `RankedStory`/repository from `radar_db`, delete the duplicated modules; verify existing API tests pass unchanged apart from imports
-- [x] 2.2 Add the `min_score` query parameter (0–100) to `GET /` and `GET /feed` and apply the configured threshold by default; verify endpoint tests cover hidden below-threshold story, equal-score exclusion, `min_score` override, and `min_score=101` → 422
+- [x] 2.2 Add the `min_score` query parameter (0–100) to `GET /` and `GET /feed` and apply the configured threshold by default; verify endpoint tests cover hidden below-threshold story, equal-score inclusion, `min_score` override, and `min_score=101` → 422
 - [x] 2.3 Update `lambda-build` to copy `libs/db/src/radar_db` into the zip; verify the zip contains `radar_db/` and `api/`, no tests/.env, and is under 50 MB
 
 ## 3. Scanner on Postgres

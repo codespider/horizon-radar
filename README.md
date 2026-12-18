@@ -60,7 +60,7 @@ just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zi
 
 ## API (FastAPI on AWS Lambda) — POC
 
-`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. Both list endpoints show only stories with `score > SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
+`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. Both list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
 
 ### Local (Docker Postgres)
 

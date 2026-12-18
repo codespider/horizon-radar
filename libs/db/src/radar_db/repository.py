@@ -54,13 +54,13 @@ class StoryRepository:
         self.close()
 
     def list_ranked(self, limit: int | None = None, min_score: int | None = None) -> list[RankedStory]:
-        """Stories with score > min_score (all when None), best first."""
+        """Stories with score >= min_score (all when None), best first."""
         query = sql.SQL("SELECT {cols} FROM {table}").format(
             cols=sql.SQL(_COLUMNS), table=self._table
         )
         params: list[int] = []
         if min_score is not None:
-            query += sql.SQL(" WHERE score > %s")
+            query += sql.SQL(" WHERE score >= %s")
             params.append(min_score)
         query += sql.SQL(" ORDER BY score DESC, scored_at DESC")
         if limit is not None:
