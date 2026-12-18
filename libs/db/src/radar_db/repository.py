@@ -69,6 +69,17 @@ class StoryRepository:
         rows = self._conn.execute(query, params).fetchall()
         return [RankedStory.model_validate(row) for row in rows]
 
+    def check_access(self) -> None:
+        """Raise a psycopg error unless the connected role can read, insert into and
+        update the table. Changes no data: the INSERT and UPDATE match no row, but
+        Postgres still checks the privileges when they execute."""
+        for statement in (
+            "SELECT 1 FROM {table} LIMIT 1",
+            "INSERT INTO {table} SELECT * FROM {table} WHERE false",
+            "UPDATE {table} SET title = title WHERE false",
+        ):
+            self._conn.execute(sql.SQL(statement).format(table=self._table))
+
     def has_story(self, source: str, external_id: str) -> bool:
         row = self._conn.execute(
             sql.SQL("SELECT 1 FROM {table} WHERE source = %s AND external_id = %s").format(

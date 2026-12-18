@@ -10,6 +10,12 @@ class FakeStoryRepository:
     def close(self) -> None:
         pass
 
+    check_error: Exception | None = None
+
+    def check_access(self) -> None:
+        if self.check_error:
+            raise self.check_error
+
     def has_story(self, source: str, external_id: str) -> bool:
         return (source, external_id) in self.rows
 

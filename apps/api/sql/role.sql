@@ -1,16 +1,21 @@
--- Grants for the `radar_app` database role on Aurora DSQL. It is already mapped
--- to the Lambda's IAM execution role. Run as `admin`, each statement in its own
--- transaction. Safe to repeat. Adjust the schema name if yours differs.
--- The Lambda IAM role needs only dsql:DbConnect, with DSQL_USER=radar_app and
--- DB_SCHEMA=radar.
+-- Database roles on Aurora DSQL. Run as `admin`, each statement in its own
+-- transaction. Adjust the schema name if yours differs.
+--
+-- One-time role creation and IAM mapping (NOT re-runnable: CREATE ROLE fails if
+-- the role exists). Replace the ARNs with each Lambda's own execution role:
+--   CREATE ROLE radar_app WITH LOGIN;
+--   AWS IAM GRANT radar_app TO 'arn:aws:iam::<account>:role/<api-lambda-role>';
+--   CREATE ROLE radar_ingestion WITH LOGIN;
+--   AWS IAM GRANT radar_ingestion TO 'arn:aws:iam::<account>:role/<radar-lambda-role>';
+-- Each Lambda's IAM role needs dsql:DbConnect on the cluster.
+
+-- API Lambda (DSQL_USER=radar_app, DB_SCHEMA=radar): read-only. Safe to repeat.
 GRANT USAGE ON SCHEMA radar TO radar_app;
 
 GRANT SELECT ON radar.ranked_stories TO radar_app;
 
--- The scanner (`radar scan`) writes ranked_stories, so whatever runs it needs a
--- writer role (or `admin`). Map `radar_scanner` to that IAM role the same way
--- `radar_app` is mapped, then run as `admin`, each statement in its own
--- transaction. Run with DSQL_USER=radar_scanner and DB_SCHEMA=radar.
-GRANT USAGE ON SCHEMA radar TO radar_scanner;
+-- Scanner Lambda (DSQL_USER=radar_ingestion, DB_SCHEMA=radar): `radar scan`
+-- writes ranked_stories. Safe to repeat.
+GRANT USAGE ON SCHEMA radar TO radar_ingestion;
 
-GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_scanner;
+GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_ingestion;

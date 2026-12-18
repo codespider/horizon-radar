@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import psycopg
+import psycopg.conninfo
+import psycopg.errors
 import pytest
 
 from radar_db import DbSettings, RankedStory, StoryRepository
@@ -116,3 +118,40 @@ def test_schema_and_seed_are_rerunnable(repo):
             conn.execute((SQL / "schema.sql").read_text())
             conn.execute((API_SQL / "seed.sql").read_text())
     assert len(repo.list_ranked()) == 7
+
+
+def _role_url(role: str) -> str:
+    parts = psycopg.conninfo.conninfo_to_dict(URL)
+    parts.update(user=role, password="pw")
+    return psycopg.conninfo.make_conninfo(**parts)
+
+
+@pytest.fixture
+def roles(repo):
+    """A SELECT-only role and a SELECT/INSERT/UPDATE role, dropped afterwards."""
+    with psycopg.connect(URL, autocommit=True) as conn:
+        for role, grants in (("radar_ro_test", "SELECT"), ("radar_rw_test", "SELECT, INSERT, UPDATE")):
+            if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone():
+                conn.execute(f"DROP OWNED BY {role}")
+                conn.execute(f"DROP ROLE {role}")
+            conn.execute(f"CREATE ROLE {role} LOGIN PASSWORD 'pw'")
+            conn.execute(f"GRANT {grants} ON ranked_stories TO {role}")
+    yield
+    with psycopg.connect(URL, autocommit=True) as conn:
+        for role in ("radar_ro_test", "radar_rw_test"):
+            conn.execute(f"DROP OWNED BY {role}")
+            conn.execute(f"DROP ROLE {role}")
+
+
+def test_check_access_passes_for_a_writer_and_changes_nothing(repo, roles):
+    repo.save(story("1", score=70))
+    with StoryRepository.open(DbSettings(database_url=_role_url("radar_rw_test"))) as writer:
+        writer.check_access()
+    assert [s.score for s in repo.list_ranked()] == [70]
+
+
+def test_check_access_fails_for_a_read_only_role(repo, roles):
+    with StoryRepository.open(DbSettings(database_url=_role_url("radar_ro_test"))) as reader:
+        assert reader.list_ranked() == []  # reading works
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            reader.check_access()

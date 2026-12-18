@@ -31,6 +31,10 @@ class Store:
     def close(self) -> None:
         self._repo.close()
 
+    def check_access(self) -> None:
+        """Raise psycopg.Error unless the role can read, insert and update. No data changes."""
+        self._repo.check_access()
+
     def has_evaluation(self, story: Story) -> bool:
         return self._repo.has_story(story.source, story.external_id)
 

@@ -33,7 +33,7 @@ Aurora DSQL constraints still apply: no foreign keys, sequences or triggers, IAM
 
 7. **One connection per operation vs per scan.** The scanner holds one connection for the whole scan (a scan can take minutes between model calls, but DSQL tokens are only needed at connect time; DSQL closes connections after one hour). If a write hits a closed connection the scan fails with a clear error; a rerun resumes cheaply because scored stories are skipped. The API keeps one connection per request.
 
-8. **Roles.** The scanner runs from a developer machine or other job with credentials that can write (local: URL user; DSQL: `admin` or a dedicated `radar_scanner` role). `role.sql` gains `GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_scanner`. The Lambda's `radar_app` stays `SELECT`-only.
+8. **Roles.** The scanner runs from a developer machine or other job with credentials that can write (local: URL user; DSQL: `admin` or a dedicated `radar_ingestion` role). `role.sql` gains `GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_ingestion`. The Lambda's `radar_app` stays `SELECT`-only.
 
 9. **Packaging.** `lambda-build` already exports locked deps with `--no-emit-workspace`; it additionally copies `libs/db/src/radar_db` into the zip. `libs/db/sql/schema.sql` stays out of the zip (run by hand).
 
@@ -59,4 +59,4 @@ Aurora DSQL constraints still apply: no foreign keys, sequences or triggers, IAM
 
 ## Open Questions
 
-- Whether to give the scanner a dedicated `radar_scanner` DSQL role or run it as `admin` for now (either works with the same code; only `role.sql` differs).
+- Whether to give the scanner a dedicated `radar_ingestion` DSQL role or run it as `admin` for now (either works with the same code; only `role.sql` differs).

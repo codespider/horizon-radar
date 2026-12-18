@@ -22,7 +22,7 @@
 
 ## 4. Docs, roles and cleanup
 
-- [x] 4.1 Add `GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_scanner` to `role.sql`; verify the file's comments say which role runs the scanner and that `radar_app` stays `SELECT` only
+- [x] 4.1 Add `GRANT SELECT, INSERT, UPDATE ON radar.ranked_stories TO radar_ingestion` to `role.sql`; verify the file's comments say which role runs the scanner and that `radar_app` stays `SELECT` only
 - [x] 4.2 Update `README.md`: scanner needs Postgres (`just db-up`, `DATABASE_URL`/`DSQL_*`), `SCORE_THRESHOLD`, the one-time DSQL table recreation, removal of `data/radar.sqlite`; verify commands as written against the justfile
 - [x] 4.3 Remove SQLite leftovers (`db_path`, docs mentions); verify `rg -i sqlite` finds nothing outside archived changes and `.gitignore`
 
