@@ -5,11 +5,21 @@ import psycopg
 import pytest
 import respx
 from fakes import FakeStoryRepository
+from helpers import (
+    ALGOLIA_URL,
+    CHAT_URL,
+    FREE_MODELS_RESPONSE,
+    MODELS_URL,
+    NVIDIA_CHAT_URL,
+    _chat,
+    _hit,
+    _mock_hn,
+    _settings,
+)
 from typer.testing import CliRunner
 
 import radar.cli as cli_module
 from radar.cli import app
-from radar.settings import Settings
 from radar.store import Store
 
 runner = CliRunner()
@@ -21,63 +31,6 @@ def memory_store(monkeypatch):
     repo = FakeStoryRepository()
     monkeypatch.setattr(Store, "open", classmethod(lambda cls, settings: cls(repo)))
     return repo
-
-OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
-ALGOLIA_BASE_URL = "https://hn.algolia.com/api/v1"
-
-MODELS_URL = f"{OPENROUTER_BASE_URL}/models"
-CHAT_URL = f"{OPENROUTER_BASE_URL}/chat/completions"
-NVIDIA_CHAT_URL = f"{NVIDIA_BASE_URL}/chat/completions"
-ALGOLIA_URL = f"{ALGOLIA_BASE_URL}/search"
-
-FREE_MODELS_RESPONSE = {
-    "data": [
-        {
-            "id": "free/model-a:free",
-            "context_length": 8192,
-            "pricing": {"prompt": "0", "completion": "0"},
-        },
-        {
-            "id": "free/model-b:free",
-            "context_length": 32768,
-            "pricing": {"prompt": "0", "completion": "0"},
-        },
-    ]
-}
-
-
-def _settings(
-    tmp_path,
-    providers=("openrouter",),
-    openrouter_model_id="free/model-a:free",
-    nvidia_model_ids=("nvidia/some-model",),
-    hn_backend="algolia",
-    story_limit=5,
-    score_threshold=80,
-) -> Settings:
-    prompt_path = tmp_path / "prompt.md"
-    prompt_path.write_text("system prompt")
-    return Settings(
-        openrouter_api_key="test-key",
-        nvidia_api_key="test-nvidia-key",
-        output_dir=tmp_path / "output",
-        database_url=None,
-        dsql_endpoint=None,
-        prompt_path=prompt_path,
-        radar={"score_threshold": score_threshold, "story_limit": story_limit},
-        sources={"hackernews": {"enabled": True, "backend": hn_backend, "base_url": ALGOLIA_BASE_URL}},
-        llm={
-            "provider_order": list(providers),
-            "nvidia": {"base_url": NVIDIA_BASE_URL, "models": list(nvidia_model_ids)},
-            "openrouter": {"base_url": OPENROUTER_BASE_URL, "models": [openrouter_model_id]},
-        },
-    )
-
-
-def _hit(object_id: str, title: str) -> dict:
-    return {"objectID": object_id, "title": title, "url": f"https://{object_id}.example.com", "points": 1, "num_comments": 0}
-
 
 @respx.mock
 def test_scan_writes_useful_stories(tmp_path, monkeypatch):
@@ -262,16 +215,6 @@ def test_scan_tries_second_nvidia_model_before_falling_to_openrouter(tmp_path, m
 
     assert result.exit_code == 0, result.output
     assert "Models used: nvidia:nvidia/model-b" in result.output
-
-
-def _chat(score: int, reasoning: str = "r") -> httpx.Response:
-    content = f'{{"score": {score}, "is_useful": {str(score > 50).lower()}, "reasoning": "{reasoning}"}}'
-    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
-
-
-def _mock_hn(*hits):
-    respx.get(MODELS_URL).mock(return_value=httpx.Response(200, json=FREE_MODELS_RESPONSE))
-    respx.get(ALGOLIA_URL).mock(return_value=httpx.Response(200, json={"hits": list(hits)}))
 
 
 @respx.mock

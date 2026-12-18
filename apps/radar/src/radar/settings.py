@@ -1,5 +1,6 @@
+import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import (
@@ -12,12 +13,35 @@ from pydantic_settings import (
 from radar_db import DbSettings
 
 PACKAGE_DIR = Path(__file__).resolve().parent
-APP_DIR = PACKAGE_DIR.parents[1]
-REPO_ROOT = APP_DIR.parents[1]
 
-DEFAULT_ENV_PATH = REPO_ROOT / ".env"
-DEFAULT_TOML_PATH = APP_DIR / "config" / "settings.toml"
-DEFAULT_PROMPT_PATH = APP_DIR / "config" / "prompt.md"
+
+def find_repo_root(start: Path) -> Path | None:
+    """The monorepo root above `start` (the uv workspace pyproject), or None when
+    the package is installed elsewhere, e.g. in a Lambda zip."""
+    for parent in start.parents:
+        pyproject = parent / "pyproject.toml"
+        if pyproject.is_file() and "[tool.uv.workspace]" in pyproject.read_text():
+            return parent
+    return None
+
+
+def resolve_config_dir(package_dir: Path, override: str | None) -> Path:
+    """RADAR_CONFIG_DIR if set; else `config/` beside the package (the Lambda zip
+    layout); else the monorepo's apps/radar/config."""
+    if override:
+        return Path(override)
+    beside = package_dir.parent / "config"
+    if beside.is_dir():
+        return beside
+    return package_dir.parent.parent / "config"
+
+
+REPO_ROOT = find_repo_root(PACKAGE_DIR)
+CONFIG_DIR = resolve_config_dir(PACKAGE_DIR, os.environ.get("RADAR_CONFIG_DIR"))
+
+DEFAULT_ENV_PATH = REPO_ROOT / ".env" if REPO_ROOT else None
+DEFAULT_TOML_PATH = CONFIG_DIR / "settings.toml"
+DEFAULT_PROMPT_PATH = CONFIG_DIR / "prompt.md"
 
 
 ProviderName = Literal["nvidia", "openrouter"]
@@ -104,5 +128,6 @@ class Settings(DbSettings):
         )
 
 
-def get_settings() -> Settings:
-    return Settings()
+def get_settings(**overrides: Any) -> Settings:
+    """Overrides are init values (highest priority), e.g. secrets fetched at runtime."""
+    return Settings(**overrides)
