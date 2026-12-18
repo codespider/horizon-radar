@@ -2,6 +2,10 @@
 # Today: Python only (uv). Rust (cargo) and Go (go.work) hang off the same
 # recipes when those services land — see _docs/adr/0001.
 
+# Deploy settings (Lambda function names) come from .env.deploy; see .env.deploy.example.
+# A separate file from .env on purpose, so the API keys never reach recipes or the aws CLI.
+set dotenv-filename := ".env.deploy"
+
 default:
     @just --list
 
