@@ -44,7 +44,7 @@ class Store:
             story.source, story.external_id, story.title, story.url, story.points, story.comments
         )
 
-    def save(self, scored: ScoredStory) -> None:
+    def save(self, scored: ScoredStory, prompt_version: str | None = None) -> None:
         """Write the story and its evaluation as one row (single statement)."""
         story = scored.story
         _require_external_id(story)
@@ -60,6 +60,7 @@ class Store:
                 reasoning=scored.score.reasoning,
                 provider=scored.provider,
                 model=scored.model,
+                prompt_version=prompt_version,
                 scored_at=datetime.now(UTC),
             )
         )

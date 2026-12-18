@@ -10,7 +10,7 @@ from radar_db.settings import DbSettings
 
 _COLUMNS = (
     "source, external_id, title, url, points, comments, "
-    "score, reasoning, provider, model, scored_at"
+    "score, reasoning, provider, model, prompt_version, scored_at"
 )
 
 
@@ -25,6 +25,7 @@ class RankedStory(BaseModel):
     reasoning: str
     provider: str
     model: str
+    prompt_version: str | None = None
     scored_at: datetime
 
 
@@ -93,17 +94,18 @@ class StoryRepository:
         """Insert the row, or overwrite the existing row for the same key."""
         self._conn.execute(
             sql.SQL(
-                "INSERT INTO {table} ({cols}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+                "INSERT INTO {table} ({cols}) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
                 "ON CONFLICT (source, external_id) DO UPDATE SET "
                 "title = EXCLUDED.title, url = EXCLUDED.url, points = EXCLUDED.points, "
                 "comments = EXCLUDED.comments, score = EXCLUDED.score, "
                 "reasoning = EXCLUDED.reasoning, provider = EXCLUDED.provider, "
-                "model = EXCLUDED.model, scored_at = EXCLUDED.scored_at"
+                "model = EXCLUDED.model, prompt_version = EXCLUDED.prompt_version, "
+                "scored_at = EXCLUDED.scored_at"
             ).format(table=self._table, cols=sql.SQL(_COLUMNS)),
             (
                 story.source, story.external_id, story.title, story.url, story.points,
                 story.comments, story.score, story.reasoning, story.provider,
-                story.model, story.scored_at,
+                story.model, story.prompt_version, story.scored_at,
             ),
         )
 

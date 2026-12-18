@@ -2,6 +2,7 @@
 failures that must stop the run raise ScanError and the caller decides how to
 report them (exit code for the CLI, a failed invocation for Lambda)."""
 
+import hashlib
 import logging
 from collections.abc import Callable
 from datetime import date
@@ -93,6 +94,12 @@ def _check_openrouter_models_are_free(settings: Settings, openrouter_free_models
         )
 
 
+def prompt_version(prompt: str) -> str:
+    """Short, stable id of the scoring prompt text, stored with every score so rows
+    from different prompts (whose scales differ) can be told apart."""
+    return hashlib.sha256(prompt.encode()).hexdigest()[:12]
+
+
 def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanSummary:
     """Fetch, score and store new stories. Writes the markdown report only when
     `report_dir` is given. Raises ScanError on a systemic failure."""
@@ -117,6 +124,7 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
         )
 
         system_prompt = settings.prompt_path.read_text()
+        version = prompt_version(system_prompt)
         stories = _fetch_stories(settings, client)
         candidates = _build_candidates(settings, guarded_openrouter, nvidia, openrouter_free_models)
 
@@ -142,7 +150,7 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
                         "key) rather than a per-story fluke."
                     )
                 continue
-            store.save(result)
+            store.save(result, version)
             scored.append(result)
 
         feed = store.list_feed(settings.radar.score_threshold)

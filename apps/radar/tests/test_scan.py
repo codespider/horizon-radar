@@ -4,7 +4,7 @@ import respx
 from fakes import FakeStoryRepository
 from helpers import CHAT_URL, _chat, _hit, _mock_hn, _settings
 
-from radar.scan import ScanError, run_scan
+from radar.scan import ScanError, prompt_version, run_scan
 from radar.store import Store
 
 
@@ -20,6 +20,24 @@ def test_summary_counts_and_no_report_without_report_dir(tmp_path):
     assert summary.models_used == ["openrouter:free/model-a:free"]
     assert summary.report_path is None
     assert not (tmp_path / "output").exists()
+
+
+@respx.mock
+def test_scored_rows_record_the_prompt_version(tmp_path):
+    repo = FakeStoryRepository()
+    _mock_hn(_hit("1", "Useful"))
+    respx.post(CHAT_URL).mock(side_effect=[_chat(95)])
+
+    run_scan(_settings(tmp_path), Store(repo), report_dir=None)
+
+    # helpers._settings writes the prompt text "system prompt"
+    assert [r.prompt_version for r in repo.rows.values()] == [prompt_version("system prompt")]
+
+
+def test_prompt_version_is_stable_short_and_changes_with_the_text():
+    assert prompt_version("a") == prompt_version("a")
+    assert len(prompt_version("a")) == 12
+    assert prompt_version("a") != prompt_version("a ")
 
 
 @respx.mock

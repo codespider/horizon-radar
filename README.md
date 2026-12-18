@@ -77,6 +77,8 @@ Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar
 
 Run `libs/db/sql/schema.sql`, then (optionally) `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
 
+**Adding `prompt_version` to an existing table:** run `libs/db/sql/migrations/2026-12-18-add-prompt-version.sql` (one nullable column, safe to repeat; on DSQL run it as `admin`, as a single statement, schema-qualified). New databases get the column from `schema.sql`. Old rows stay NULL; new scans store the first 12 hex characters of the prompt's sha256, so scores from different prompts can be told apart.
+
 **Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then the new `schema.sql` (primary key `(source, external_id)`). Locally: `docker compose down -v` then `just db-up db-schema`.
 
 Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`, and a `radar_ingestion` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).

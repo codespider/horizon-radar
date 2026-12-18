@@ -59,6 +59,13 @@ def test_below_threshold_story_is_stored_and_filtered_on_read(store):
     assert [r.scored.score.score for r in store.list_feed(threshold=30)] == [40]
 
 
+def test_save_records_prompt_version(store):
+    store.save(_scored("1"), prompt_version="abc123")
+    store.save(_scored("2"))
+    versions = {r.external_id: r.prompt_version for r in store._repo.list_ranked()}
+    assert versions == {"1": "abc123", "2": None}
+
+
 def test_has_evaluation(store):
     scored = _scored()
     assert not store.has_evaluation(scored.story)

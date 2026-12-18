@@ -48,6 +48,18 @@ def test_save_then_read_back_intact(repo):
     assert repo.list_ranked() == [s]
 
 
+def test_prompt_version_round_trips_and_is_overwritten(repo):
+    repo.save(story("1", prompt_version="aaa111"))
+    assert repo.list_ranked()[0].prompt_version == "aaa111"
+    repo.save(story("1", prompt_version="bbb222"))
+    assert [s.prompt_version for s in repo.list_ranked()] == ["bbb222"]
+
+
+def test_prompt_version_is_optional_for_legacy_rows(repo):
+    repo.save(story("1"))
+    assert repo.list_ranked()[0].prompt_version is None
+
+
 def test_double_save_keeps_one_row(repo):
     repo.save(story(score=70))
     repo.save(story(score=70))

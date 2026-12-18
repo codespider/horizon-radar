@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS ranked_stories (
     reasoning   text NOT NULL,
     provider    text NOT NULL,
     model       text NOT NULL,
+    prompt_version text,  -- sha256[:12] of the scoring prompt; NULL = scored before versioning
     scored_at   timestamptz NOT NULL,
     PRIMARY KEY (source, external_id)
 );
