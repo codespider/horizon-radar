@@ -4,7 +4,7 @@
 
 [radar]
 score_threshold = 50
-story_limit = 3
+story_limit = 30
 
 
 [sources.hackernews]
