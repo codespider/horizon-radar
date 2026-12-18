@@ -18,7 +18,7 @@ Serve the ranked stories stored in Postgres over HTTP so they can be viewed from
 - **THEN** the response is `200` and the body says there are no stories yet
 
 ### Requirement: JSON ranked list
-`GET /feed` SHALL respond `200` with a JSON array of the same ranked stories, each with source, external id, title, url, points, comments, score, reasoning, provider, model and scored-at.
+`GET /feed` SHALL respond `200` with a JSON array of the same ranked stories, each with source, external id, title, url, points, comments, score, reasoning, provider, model, prompt version (null for rows scored before versioning) and scored-at.
 
 #### Scenario: JSON matches the ranking
 - **WHEN** `GET /feed` is called with stories stored
@@ -48,3 +48,22 @@ When the database cannot be reached or queried, the list endpoints SHALL respond
 #### Scenario: Connection fails
 - **WHEN** the database connection fails and `GET /` is called
 - **THEN** the response is `503` and the body contains no host, user or token
+
+### Requirement: Only stories above the score threshold are listed
+The list endpoints SHALL return only stories with `score >= threshold`, where the threshold is configured for the API (default 50) and may be overridden per request with a `min_score` query parameter (0–100). The ranking order and `limit` rules are unchanged and apply after filtering.
+
+#### Scenario: Below-threshold story hidden
+- **WHEN** stories scored 90 and 30 are stored, the threshold is 50, and `GET /feed` is called
+- **THEN** only the 90 story is returned
+
+#### Scenario: Equal score included
+- **WHEN** a story scored 50 is stored and the threshold is 50
+- **THEN** it is returned
+
+#### Scenario: Request override
+- **WHEN** `GET /feed?min_score=20` is called with stories scored 90 and 30 stored
+- **THEN** both are returned
+
+#### Scenario: Invalid override rejected
+- **WHEN** `GET /feed?min_score=101` is called
+- **THEN** the response is `422`

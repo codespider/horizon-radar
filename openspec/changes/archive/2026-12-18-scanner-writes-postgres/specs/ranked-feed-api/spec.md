@@ -9,9 +9,9 @@ The list endpoints SHALL return only stories with `score >= threshold`, where th
 - **WHEN** stories scored 90 and 30 are stored, the threshold is 50, and `GET /feed` is called
 - **THEN** only the 90 story is returned
 
-#### Scenario: Equal score excluded
+#### Scenario: Equal score included
 - **WHEN** a story scored 50 is stored and the threshold is 50
-- **THEN** it is not returned
+- **THEN** it is returned
 
 #### Scenario: Request override
 - **WHEN** `GET /feed?min_score=20` is called with stories scored 90 and 30 stored

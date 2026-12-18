@@ -1,10 +1,10 @@
-# Spec Delta
+# scheduled-scan Specification
 
 ## Purpose
 
 Run the scanner as a scheduled AWS Lambda invocation that fetches, scores and stores stories, and reports success or failure to the scheduler.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: One invocation runs one scan
 The Lambda handler SHALL run one scan per invocation using the same scan logic as `radar scan` (fetch configured sources, skip stories already stored, score new ones through the provider chain, store each scored story) and SHALL return a JSON summary containing the counts of stories scored, skipped as already scored, and above the score threshold, and the models used. The event contents SHALL NOT change what is scanned.
@@ -96,7 +96,7 @@ The handler SHALL NOT include API keys, database credentials or IAM tokens in lo
 - **THEN** the error and logs contain no password, token, or API key
 
 ### Requirement: Configuration works inside the Lambda package
-Radar settings SHALL load when the package is installed outside the monorepo layout (as in a Lambda zip), reading non-secret config and the prompt from a config directory shipped in the zip. The config directory SHALL be overridable by an environment variable, and secrets SHALL come only from environment variables.
+Radar settings SHALL load when the package is installed outside the monorepo layout (as in a Lambda zip), reading non-secret config and the prompt from a config directory shipped in the zip. The config directory SHALL be overridable by an environment variable, and secrets SHALL NOT be read from files in the zip (API keys come from environment variables or SSM Parameter Store, database access from IAM).
 
 #### Scenario: Import in the zip layout
 - **WHEN** `radar` is imported from a directory with no repository layout above it
