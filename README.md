@@ -12,8 +12,10 @@ for how other languages plug in later.
 
 ```
 apps/radar/   CLI that scans content sources, scores relevance via free LLM
-              providers, stores every scored story in a local SQLite file, and writes
+              providers, stores every scored story in Postgres, and writes
               useful ones to a dated markdown report
+apps/api/     Read-only HTTP API (FastAPI on AWS Lambda) serving the ranked stories
+libs/db/      Shared Postgres / Aurora DSQL layer (settings, connection, schema, repository)
 _docs/        ADRs, design docs, and per-app PRDs
 ```
 
@@ -26,6 +28,11 @@ just sync               # uv sync --all-packages
 
 ## Usage
 
+`radar` needs a database: start local Postgres first (`just db-up db-schema`) and set
+`DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar` in `.env`, or point it at Aurora DSQL
+with `DSQL_ENDPOINT` (+ `DSQL_USER`, `DB_SCHEMA`; see the API section). With neither set, `scan`
+and `feed` exit with a configuration error before doing anything else.
+
 ```
 just run-radar scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
 just run-radar feed               # print stored stories above the score threshold (no LLM calls)
@@ -33,11 +40,11 @@ just run-radar feed --threshold 50  # same, with a different threshold (no resca
 just run-radar list-free-models   # list OpenRouter's current free-tier catalog
 ```
 
-Scored stories are stored in `data/radar.sqlite` (relative to the working directory, gitignored;
-override with the `DB_PATH` env var). Every scored story is kept, including ones under the
+Scored stories are stored in the `ranked_stories` table, one row per `(source, external_id)`. Every scored story is kept, including ones under the
 threshold; the threshold is applied when reading. A re-run of `scan` does not re-score stories
 already stored, and the markdown report is regenerated from the stored feed, so it includes
-stories scored in earlier runs. See `_docs/prds/radar/PRD-persistence.md`.
+stories scored in earlier runs. The earlier `data/radar.sqlite` is no longer used and is not
+imported; delete it (stories get re-scored once).
 
 Non-secret config (which sources/providers/models, score threshold, story limit) lives in
 `apps/radar/config/settings.toml` — see `_docs/prds/radar/PRD.md` for the design behind it.
@@ -50,3 +57,90 @@ just build    # build distributions for every workspace member
 just clean    # remove build artifacts and the workspace virtualenv
 just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zizmor)
 ```
+
+## API (FastAPI on AWS Lambda) — POC
+
+`apps/api` serves the ranked stories from Postgres: `GET /` (plain text), `GET /feed` (JSON, `?limit=1..200`), `GET /health`. Both list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
+
+### Local (Docker Postgres)
+
+```sh
+just db-up        # Postgres 16 on 127.0.0.1:5433
+just db-schema    # create ranked_stories (re-runnable)
+just db-seed      # dummy stories (re-runnable)
+just api-dev      # http://127.0.0.1:8000/  and /feed
+```
+
+Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest`.
+
+### Aurora DSQL (by hand, no migrations yet)
+
+Run `libs/db/sql/schema.sql`, then (optionally) `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
+
+**Adding `prompt_version` to an existing table:** run `libs/db/sql/migrations/2026-12-18-add-prompt-version.sql` (one nullable column, safe to repeat; on DSQL run it as `admin`, as a single statement, schema-qualified). New databases get the column from `schema.sql`. Old rows stay NULL; new scans store the first 12 hex characters of the prompt's sha256, so scores from different prompts can be told apart.
+
+**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then the new `schema.sql` (primary key `(source, external_id)`). Locally: `docker compose down -v` then `just db-up db-schema`.
+
+Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`, and a `radar_ingestion` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).
+
+### Lambda
+
+One-time, by hand, on the existing function:
+
+| Setting | Value |
+| --- | --- |
+| Runtime / architecture | `python3.14` / `arm64` (override build with `LAMBDA_PYTHON`, `LAMBDA_PLATFORM`, e.g. `x86_64-manylinux_2_28`) |
+| Handler | `api.lambda_handler.handler` |
+| Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_app`, `DB_SCHEMA=radar` (`DSQL_REGION` optional; defaults to `AWS_REGION`) |
+| Optional | `SCORE_THRESHOLD` (default 50) |
+| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege). Without `DSQL_USER` the app logs in as `admin` and needs `dsql:DbConnectAdmin` instead |
+| Timeout | 10 s or more |
+
+Ship a new version (uses your AWS profile/region):
+
+```sh
+just lambda-deploy api   # builds build/api-lambda.zip, uploads, waits
+```
+
+Both Lambdas have the same commands, `just lambda-build|lambda-smoke|lambda-deploy [api|radar|all]` (default `all`). `just lambda-deploy` ships both. Deploys read the function names from a gitignored `.env.deploy` (copy `.env.deploy.example`: `API_LAMBDA_FUNCTION_NAME`, `RADAR_LAMBDA_FUNCTION_NAME`); it is separate from `.env`, so your API keys never reach the recipes or the `aws` CLI. A missing name fails before anything is built or uploaded.
+
+`DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
+
+Do not set `DATABASE_URL` on the Lambda; it would override DSQL.
+
+Startup checks that `DATABASE_URL` or `DSQL_ENDPOINT` is set (no connection is made). If neither is, every invocation, `/health` included, fails with a configuration error in the logs.
+
+## Radar scan on a schedule (Lambda)
+
+`radar.lambda_handler.handler` runs one scan per invocation (fetch → skip already-scored → score → store in the database) and returns a small summary, e.g. `{"scored": 2, "attempted": 2, "skipped": 0, "useful": 1, "models_used": [...]}`. It writes no markdown report; the database is the output. Any systemic failure (database missing or unreachable, a missing key, every provider failing on the first story) fails the invocation. One story that cannot be scored does not.
+
+Created by hand, once (no IaC):
+
+| Setting | Value |
+| --- | --- |
+| Runtime / architecture | `python3.14` / `arm64` (same `LAMBDA_PYTHON` / `LAMBDA_PLATFORM` build variables as the API) |
+| Handler | `radar.lambda_handler.handler` |
+| Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 30 s per call; a timeout is harmless, reruns skip stored stories) |
+| Networking | no VPC (needs the public internet for Hacker News, NVIDIA, OpenRouter and the DSQL endpoint) |
+| Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_ingestion`, `DB_SCHEMA=radar`, `RADAR_SSM_PREFIX=/codespider/radar/ingestion` (see below) |
+| Role permission | `dsql:DbConnect` on the cluster ARN, `ssm:GetParameters` on the two parameters below (plus `kms:Decrypt` only if they use a customer-managed key), and basic CloudWatch Logs. The DB role `radar_ingestion` needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `apps/api/sql/role.sql`) |
+| Async retries | set maximum retry attempts to 0 or 1, so a provider outage is not retried several times |
+| Schedule | an EventBridge Scheduler (or rule) invoking the function once a day with `{}`; it needs its own role with `lambda:InvokeFunction` |
+
+The API keys are read at the start of each invocation from SSM Parameter Store SecureStrings, `$RADAR_SSM_PREFIX/openrouter-api-key` and `$RADAR_SSM_PREFIX/nvidia-api-key`, in one decrypted `GetParameters` call. A key set as an environment variable (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`) wins over its parameter, which is how local `.env` use works; without `RADAR_SSM_PREFIX` no SSM call is made. A missing parameter or denied access fails the invocation naming the parameter or error code. Keys are never logged or returned. Do not set `DATABASE_URL`; it would override DSQL.
+
+Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
+
+```sh
+just lambda-deploy radar   # builds build/radar-lambda.zip, uploads, waits
+just lambda-smoke radar                                           # optional: run the built zip in the Lambda image (needs Docker)
+```
+
+After deploying, check the function without calling any provider or source:
+
+- `{"dry_run": true}` validates settings, the prompt, the database config and the SSM keys, and returns `{"dry_run": true, "ok": true}`. It never connects to the database.
+- `{"dry_run": true, "check_db": true}` also connects as `DSQL_USER` and verifies it can read, insert into and update `ranked_stories` (using statements that change nothing). It catches a wrong `DSQL_USER`, a missing IAM-to-role mapping or a missing grant, and returns `"db_checked": true`; otherwise it fails naming the database error type.
+
+Then invoke it with `{}` once and check the feed through the API.
+
+Settings read `config/settings.toml` and `config/prompt.md` next to the package inside the zip; set `RADAR_CONFIG_DIR` to read them from another directory.

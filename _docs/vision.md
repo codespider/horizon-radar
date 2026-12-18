@@ -84,6 +84,53 @@ scan_reddit        /
   run a single daily DAG. Revisit only if this needs to run somewhere
   other than a personal machine.
 
+## Scoring quality & automated evals
+
+Scoring quality is the product: a feed is only as good as the model's
+judgment. We stopped picking models by size/reputation after a manual
+bake-off (2026-12-18).
+
+Setup: 44 live HN stories hand-labeled useful / not useful against the
+prompt's rubric (33 clear, 11 ambiguous excluded), scored by each NVIDIA
+free-tier candidate with the real prompt. Labels were by one person from
+title/URL only, so directional, not rigorous.
+
+What we learned:
+- **Bigger / reasoning is not better for this task.** It's one-shot
+  classification of a headline. `nemotron-3.5-bolt-e4b` (non-reasoning):
+  AUC 0.97, 0 failures, ~1s. `120b-vl`: AUC 0.99 but ~7s and very strict —
+  at `score_threshold = 50` it drops over half the useful stories.
+  `lightning-30b` (reasoning): 7/44 failures (null/truncated output), ~23s,
+  and false positives. The 550b model hung past the 60s timeout.
+- **Each model has its own score scale**, so a fixed `score_threshold` means
+  different things per model. Fallback models make the threshold
+  inconsistent; judge calibration per model, not just ranking.
+- **`is_useful` is less precise than the score threshold** (bolt: 3 false
+  positives vs. 0). The score is the signal to trust.
+- **Model IDs rot**: the 120b ID we had was end-of-life (HTTP 410). The
+  curated list needs a health check.
+
+Outcome: the model order is now bolt, 120b-vl, lightning, 550b. A rewritten
+prompt (anchored score bands, tells the model it only sees the title and
+domain, excludes policy/politics, `is_useful` iff score >= 50) raised recall
+at threshold 50 from 0.80 to 0.90 (bolt) and 0.50 to 0.90 (120b-vl) on a
+holdout labeled before scoring, and made the two models' scales agree. The
+labeled sets, prompt variants and runner now live in `apps/radar/evals/`.
+
+Direction: automate this eval so scoring stays consistently good as models,
+prompts and sources change.
+- Keep a versioned labeled set of stories (title, URL, label) in the repo,
+  grown from real scan output, with ambiguous items tracked separately.
+- A repeatable command runs every configured candidate over the set and
+  reports per-model AUC, precision/recall at the configured threshold,
+  failure rate and latency.
+- Run it on any change to the prompt, threshold or model list (and
+  periodically, since free-tier models change), and use it to choose model
+  order and per-model thresholds instead of by hand.
+- Also check model availability (catch EOL IDs like the 410 above).
+- Open: labeling is one person's taste today. Phase 4's per-user areas and
+  prompts will need per-area labeled sets.
+
 ## Open questions
 
 - Exact source list for phase 1.

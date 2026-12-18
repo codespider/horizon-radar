@@ -17,7 +17,24 @@ concurrency:
 jobs:
   lock-and-test:
     name: lock, audit, pytest
-    runs-on: ubuntu-latest
+    # arm64 like the Lambda, so wheels and the test run match what is deployed.
+    runs-on: ubuntu-24.04-arm
+    services:
+      # Throwaway database for the Postgres integration tests; the credentials
+      # are CI-only and the service is not reachable from outside the job.
+      postgres:
+        image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+        env:
+          POSTGRES_USER: radar
+          POSTGRES_PASSWORD: radar
+          POSTGRES_DB: radar
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U radar -d radar"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,11 +57,58 @@ jobs:
       - name: Install the locked environment
         run: uv sync --frozen --all-packages
 
+      # REQUIRE_DB_TESTS turns a skipped Postgres test into a failure, so a
+      # missing service can never make this step pass by skipping.
       - name: Pytest
+        env:
+          TEST_DATABASE_URL: postgresql://radar:radar@localhost:5432/radar
+          REQUIRE_DB_TESTS: "1"
         run: uv run pytest
 
       - name: Build distributions
         run: uv build --all-packages
+
+  lambda-smoke:
+    name: lambda smoke (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.17"
+          python-version: "3.14"
+          enable-cache: false
+
+      # Builds build/lambda.zip exactly as a deploy would, runs it in AWS's
+      # Lambda base image and invokes GET /health.
+      - name: Build the zip and invoke it in the Lambda image
+        run: uvx --from rust-just@1.59.0 just lambda-smoke api
+
+  radar-lambda-smoke:
+    name: radar lambda smoke (arm64)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.17"
+          python-version: "3.14"
+          enable-cache: false
+
+      # Builds build/radar-lambda.zip exactly as a deploy would, runs it in AWS's
+      # Lambda base image and invokes the dry-run event (no database, no network).
+      - name: Build the zip and invoke it in the Lambda image
+        run: uvx --from rust-just@1.59.0 just lambda-smoke radar
 
   secrets:
     name: gitleaks

@@ -1,0 +1,20 @@
+[project]
+name = "radar-db"
+version = "0.1.0"
+description = "Shared Postgres / Aurora DSQL access (settings, connection, schema, ranked_stories repository)."
+requires-python = ">=3.14"
+dependencies = [
+    "psycopg[binary]>=3.2",
+    "boto3>=1.35",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"

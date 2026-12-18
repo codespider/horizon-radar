@@ -1,5 +1,6 @@
+import os
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import (
@@ -9,13 +10,38 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-PACKAGE_DIR = Path(__file__).resolve().parent
-APP_DIR = PACKAGE_DIR.parents[1]
-REPO_ROOT = APP_DIR.parents[1]
+from radar_db import DbSettings
 
-DEFAULT_ENV_PATH = REPO_ROOT / ".env"
-DEFAULT_TOML_PATH = APP_DIR / "config" / "settings.toml"
-DEFAULT_PROMPT_PATH = APP_DIR / "config" / "prompt.md"
+PACKAGE_DIR = Path(__file__).resolve().parent
+
+
+def find_repo_root(start: Path) -> Path | None:
+    """The monorepo root above `start` (the uv workspace pyproject), or None when
+    the package is installed elsewhere, e.g. in a Lambda zip."""
+    for parent in start.parents:
+        pyproject = parent / "pyproject.toml"
+        if pyproject.is_file() and "[tool.uv.workspace]" in pyproject.read_text():
+            return parent
+    return None
+
+
+def resolve_config_dir(package_dir: Path, override: str | None) -> Path:
+    """RADAR_CONFIG_DIR if set; else `config/` beside the package (the Lambda zip
+    layout); else the monorepo's apps/radar/config."""
+    if override:
+        return Path(override)
+    beside = package_dir.parent / "config"
+    if beside.is_dir():
+        return beside
+    return package_dir.parent.parent / "config"
+
+
+REPO_ROOT = find_repo_root(PACKAGE_DIR)
+CONFIG_DIR = resolve_config_dir(PACKAGE_DIR, os.environ.get("RADAR_CONFIG_DIR"))
+
+DEFAULT_ENV_PATH = REPO_ROOT / ".env" if REPO_ROOT else None
+DEFAULT_TOML_PATH = CONFIG_DIR / "settings.toml"
+DEFAULT_PROMPT_PATH = CONFIG_DIR / "prompt.md"
 
 
 ProviderName = Literal["nvidia", "openrouter"]
@@ -54,7 +80,7 @@ class LLMConfig(BaseModel):
     openrouter: LLMProviderConfig
 
 
-class Settings(BaseSettings):
+class Settings(DbSettings):
     model_config = SettingsConfigDict(
         env_file=DEFAULT_ENV_PATH,
         env_file_encoding="utf-8",
@@ -82,7 +108,6 @@ class Settings(BaseSettings):
     # These intentionally keep code defaults — see config/settings.toml's
     # comment on why they're not meant to live there.
     output_dir: Path = Path("output")
-    db_path: Path = Path("data/radar.sqlite")
     prompt_path: Path = DEFAULT_PROMPT_PATH
 
     @classmethod
@@ -103,5 +128,6 @@ class Settings(BaseSettings):
         )
 
 
-def get_settings() -> Settings:
-    return Settings()
+def get_settings(**overrides: Any) -> Settings:
+    """Overrides are init values (highest priority), e.g. secrets fetched at runtime."""
+    return Settings(**overrides)

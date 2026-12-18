@@ -71,7 +71,7 @@ $ radar scan
 
 $ radar feed
 → queries stored evaluations for the default user
-→ keeps score > score_threshold (override with --threshold)
+→ keeps score >= score_threshold (override with --threshold)
 → prints title, url, score, source, points, comments, provider, model, scored_at
 → does not call a provider, and does not write the markdown file
 ```
@@ -196,7 +196,7 @@ score.
 ### 5.5 Read path
 
 `radar feed` selects evaluations for the default user with
-`score > threshold`, ordered by `score` descending, then `scored_at`
+`score >= threshold`, ordered by `score` descending, then `scored_at`
 descending. Default threshold is `radar.score_threshold`. `--threshold`
 overrides it for that invocation so dropping 80 → 50 is a flag, not a
 rescan and not an edit followed by a rescan.

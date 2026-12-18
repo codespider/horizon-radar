@@ -149,6 +149,7 @@ activemq-data/
 
 # Environments
 .env
+.env.deploy
 .envrc
 .venv
 env/
@@ -216,9 +217,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-
-# radar — local tuned prompt, see _docs/prds/radar/PRD.md §5.3
-apps/radar/config/prompt.md
 
 # radar — generated scan reports, not source
 /output/

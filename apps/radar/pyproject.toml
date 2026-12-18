@@ -11,7 +11,12 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings[toml]>=2.16.4",
     "httpx>=0.27",
+    "boto3>=1.35",
+    "radar-db",
 ]
+
+[tool.uv.sources]
+radar-db = { workspace = true }
 
 [project.scripts]
 radar = "radar.cli:app"

@@ -178,10 +178,9 @@ is reviewable config and belongs in git like any other setting:
   `pydantic-settings[toml]` extra). Env vars still override either for
   one-off runs.
 - **Prompt** — plain text/markdown file, path supplied via `prompt_path`
-  setting, default e.g. `config/prompt.md`. This one *is* gitignored — add
-  `config/prompt.md` to `.gitignore`; commit `config/prompt.example.md` as
-  the template so the repo is self-documenting without leaking the tuned
-  prompt.
+  setting, default `config/prompt.md`. Originally gitignored as a personal
+  file; it is now committed (tuned against the labeled eval in
+  `apps/radar/evals`, so changes are reviewed and reproducible).
 - Rationale for text file over YAML/TOML for the prompt itself: it's one
   free-form blob, not structured data — see chat answer to Q7. Revisit if
   we need multiple named/versioned prompts later.
@@ -233,8 +232,7 @@ apps/radar/                # no __init__.py anywhere — PEP 420 namespace packa
     test_cli.py
   config/
     settings.toml        # committed, non-secret config
-    prompt.example.md    # committed template
-    prompt.md             # gitignored, real prompt
+    prompt.md            # committed, tuned against apps/radar/evals
 ```
 
 ## 6. Library choices — PROPOSED, pending approval

@@ -1,0 +1,13 @@
+{
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/health",
+  "rawQueryString": "",
+  "headers": {"host": "abc.lambda-url.eu-west-1.on.aws"},
+  "requestContext": {
+    "http": {"method": "GET", "path": "/health", "protocol": "HTTP/1.1",
+             "sourceIp": "1.2.3.4", "userAgent": "test"},
+    "stage": "$default"
+  },
+  "isBase64Encoded": false
+}

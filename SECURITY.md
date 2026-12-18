@@ -16,7 +16,7 @@ guaranteed response time, but reports will be read and acknowledged.
 horizon-radar is a local CLI. The most relevant issues are:
 
 - API keys (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`) leaking through logs,
-  output files, the SQLite database, or version control.
+  output files, the database contents, or version control.
 - Outbound requests reaching hosts other than the configured providers and
   sources.
 - Vulnerable or tampered dependencies and CI actions.
