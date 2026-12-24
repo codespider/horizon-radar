@@ -42,6 +42,18 @@ cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 Replace the four required job contexts with the single `CI result` context only after a pull request shows `CI result` passing. Doing it earlier would block every open pull request. Replacing them does not weaken the gate, because `CI result` fails unless all four (and both smoke jobs) succeed.
 
-## Not changed
+## Job timeouts
 
-The existing jobs have no explicit `timeout-minutes`. Historical runs finish in under a minute, but changing them is outside this change and is reported separately.
+The existing jobs had no `timeout-minutes`, so a hung job could run for GitHub's 6-hour default. The owner approved these limits. Historical durations come from the last 30 successful or failed `ci` runs; the smoke jobs have fewer runs because they were added later.
+
+| Job | Timeout | Observed max (avg) |
+|---|---|---|
+| `lock-and-test` | 15 min | 25 s (12 s), 30 runs |
+| `lambda-smoke` | 15 min | 29 s (24 s), 5 runs |
+| `radar-lambda-smoke` | 15 min | 27 s (25 s), 5 runs |
+| `secrets` | 10 min | 11 s (6 s), 30 runs |
+| `sast` | 15 min | 17 s (11 s), 30 runs |
+| `zizmor` | 10 min | 15 s (8 s), 30 runs |
+| `ci-result` | 5 min | about 2 s |
+
+Every limit is more than 20 times the longest observed run, which leaves room for cold image pulls and slow package indexes. A timed-out job fails `CI result`. No validation step, runner or tool version changes.

@@ -22,6 +22,7 @@ jobs:
     name: lock, audit, pytest
     # arm64 like the Lambda, so wheels and the test run match what is deployed.
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     services:
       # Throwaway database for the Postgres integration tests; the credentials
       # are CI-only and the service is not reachable from outside the job.
@@ -74,6 +75,7 @@ jobs:
   lambda-smoke:
     name: lambda smoke (arm64)
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -95,6 +97,7 @@ jobs:
   radar-lambda-smoke:
     name: radar lambda smoke (arm64)
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -116,6 +119,7 @@ jobs:
   secrets:
     name: gitleaks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,6 +140,7 @@ jobs:
   sast:
     name: ruff and semgrep
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,6 +162,7 @@ jobs:
   zizmor:
     name: zizmor
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

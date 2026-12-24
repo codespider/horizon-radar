@@ -8,6 +8,7 @@ The owner's repositories are moving to one reusable branch protection ruleset th
 
 - Add a `CI result` job that depends on all six existing jobs and succeeds only when all of them succeeded: lock, audit, pytest; lambda smoke (arm64); radar lambda smoke (arm64); gitleaks; ruff and semgrep; zizmor. It fails closed and names every failing job.
 - Change concurrency so that only superseded runs of the same pull request are cancelled. Pushes to `main` each get their own group and are never cancelled.
+- Add explicit `timeout-minutes` to the six existing jobs (owner-approved): 15 minutes for lock, audit, pytest, both smoke jobs and ruff and semgrep, and 10 minutes for gitleaks and zizmor. They previously had GitHub's 6-hour default.
 - Unchanged: triggers (`push` to `main` and `pull_request` for any base), every existing job, its steps, runners, pins and tool versions, and the Postgres service. No secrets, deployments, AWS access or live LLM calls are added.
 
 ## Capabilities

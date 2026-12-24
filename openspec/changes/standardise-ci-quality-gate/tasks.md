@@ -8,7 +8,8 @@
 
 - [x] 2.1 Replace the ref-keyed concurrency group with the per-pull-request group (`cancel-in-progress` only for `pull_request`); verify with `actionlint` and by evaluating the expressions for two commits on one PR, two PRs, same-named fork branches and two `main` pushes
 - [x] 2.2 Add the `ci-result` job depending on all six jobs (`if: ${{ always() }}`, `permissions: {}`, 5-minute timeout); run its step script verbatim against success, failure, cancelled, skipped, null, missing, empty and unexpected fixtures and confirm only success passes and failures name the job
-- [x] 2.3 Run `git diff --check`, and confirm only `.github/workflows/ci.yml` and this change's files differ from `main` and that no job, step or tool version was removed or altered
+- [x] 2.3 Add the approved `timeout-minutes` to the six existing jobs (15/15/15/10/15/10), after checking that historical durations (max 29 s) leave ample headroom; verify each job's value with a parsed-YAML check and `actionlint`
+- [x] 2.4 Run `git diff --check`, and confirm only `.github/workflows/ci.yml` and this change's files differ from `main` and that no job, step or tool version was removed or altered
 
 ## 3. Hosted verification (after a pull request is opened)
 

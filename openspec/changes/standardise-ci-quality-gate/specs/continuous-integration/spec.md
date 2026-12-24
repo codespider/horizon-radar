@@ -26,6 +26,17 @@ The `ci` workflow SHALL provide a job named `CI result` that depends on every ma
 - **WHEN** a job is added to the aggregate's dependencies but not to its named list, or the reverse
 - **THEN** `CI result` fails and reports both lists
 
+### Requirement: Bounded job execution
+Every job in the `ci` workflow SHALL declare an explicit timeout: 15 minutes for lock, audit, pytest, both Lambda smoke jobs and ruff and semgrep; 10 minutes for gitleaks and zizmor; 5 minutes for `CI result`. A job that exceeds its timeout SHALL fail `CI result`.
+
+#### Scenario: Hung job
+- **WHEN** a mandatory job exceeds its timeout
+- **THEN** the job is stopped and `CI result` fails, naming that job
+
+#### Scenario: Every job is bounded
+- **WHEN** the workflow's jobs are inspected
+- **THEN** each one has `timeout-minutes` set to the value above
+
 ### Requirement: Superseded runs are cancelled
 A newer `ci` run for the same pull request SHALL cancel the older in-progress or pending run. Runs SHALL be grouped by workflow, event and pull request number. Pushes to `main` and runs for different pull requests SHALL NOT cancel one another, and a cancelled, superseded run SHALL NOT count as a pass.
 
