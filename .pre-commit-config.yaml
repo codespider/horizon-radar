@@ -12,8 +12,14 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: lint
+        name: ruff (just lint)
+        entry: just lint
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: sast
-        name: ruff + semgrep (just sast)
+        name: semgrep (just sast)
         entry: just sast
         language: system
         pass_filenames: false

@@ -23,7 +23,7 @@ _docs/        ADRs, design docs, and per-app PRDs
 
 ```
 cp .env.example .env   # fill in OPENROUTER_API_KEY, NVIDIA_API_KEY
-just sync               # uv sync --all-packages
+just sync               # uv sync --locked --all-packages
 ```
 
 ## Usage
@@ -55,7 +55,8 @@ Non-secret config (which sources/providers/models, score threshold, story limit)
 just lock     # re-resolve dependencies, update uv.lock
 just build    # build distributions for every workspace member
 just clean    # remove build artifacts and the workspace virtualenv
-just security # run all local security scans (audit, gitleaks, Ruff, Semgrep, zizmor)
+just security # run all local scans (audit, gitleaks, Ruff, Semgrep, zizmor)
+just ci-checks # reproduce the applicable CI checks locally (not the database tests or Lambda smoke tests)
 ```
 
 ## API (FastAPI on AWS Lambda) — POC
