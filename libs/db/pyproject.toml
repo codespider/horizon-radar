@@ -5,7 +5,7 @@ description = "Shared Postgres / Aurora DSQL access (settings, connection, schem
 requires-python = ">=3.14"
 dependencies = [
     "psycopg[binary]>=3.3.10",
-    "boto3>=1.35",
+    "boto3>=1.45.4",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.6",
 ]
