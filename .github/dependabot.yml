@@ -23,5 +23,8 @@ updates:
     cooldown:
       default-days: 7
     groups:
+      # One PR per codespider/.github release; listed first so it wins.
+      shared-ci:
+        patterns: ["codespider/.github*"]
       github-actions:
         patterns: ["*"]

@@ -52,25 +52,28 @@ jobs:
           python-version: "3.14"
           enable-cache: false
 
-      - name: Check the lock has not drifted
-        run: uv lock --check
+      - name: Set up just
+        uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
 
-      - name: Audit pinned dependencies
-        run: uv audit --frozen --preview-features audit-command
+      - name: Check the lock has not drifted (just lock-check)
+        run: just lock-check
 
-      - name: Install the locked environment
-        run: uv sync --frozen --all-packages
+      - name: Audit pinned dependencies (just audit)
+        run: just audit
+
+      - name: Install the locked environment (just sync)
+        run: just sync
 
       # REQUIRE_DB_TESTS turns a skipped Postgres test into a failure, so a
       # missing service can never make this step pass by skipping.
-      - name: Pytest
+      - name: Pytest (just test)
         env:
           TEST_DATABASE_URL: postgresql://radar:radar@localhost:5432/radar
           REQUIRE_DB_TESTS: "1"
-        run: uv run pytest
+        run: just test
 
-      - name: Build distributions
-        run: uv build --all-packages
+      - name: Build distributions (just build)
+        run: just build
 
   lambda-smoke:
     name: lambda smoke (arm64)
@@ -116,31 +119,15 @@ jobs:
       - name: Build the zip and invoke it in the Lambda image
         run: uvx --from rust-just@1.59.0 just lambda-smoke radar
 
+  # The scans below are shared with other repositories and pinned to a release
+  # of codespider/.github; Dependabot proposes upgrades.
   secrets:
-    name: gitleaks
+    uses: codespider/.github/.github/workflows/secrets.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+
+  ruff:
+    name: ruff
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Install gitleaks
-        run: |
-          curl -fsSL -o gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz" | sha256sum -c
-          tar -xzf gitleaks.tar.gz gitleaks
-          install -m 0755 gitleaks /usr/local/bin/gitleaks
-
-      - name: Scan history and the worktree
-        run: gitleaks detect --source . --redact --verbose
-
-  sast:
-    name: ruff and semgrep
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,69 +140,29 @@ jobs:
           version: "0.12.17"
           enable-cache: false
 
-      - name: Ruff
-        run: uvx ruff@0.17.7 check
+      - name: Set up just
+        uses: codespider/.github/.github/actions/setup-just@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
 
-      - name: Semgrep
-        run: uvx --from 'semgrep==1.189.0' semgrep scan --config p/python --config p/secrets --error --metrics=off
+      - name: Ruff (just lint)
+        run: just lint
+
+  sast:
+    uses: codespider/.github/.github/workflows/sast.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
 
   zizmor:
-    name: zizmor
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Run zizmor
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
-        with:
-          advanced-security: false
-          online-audits: false
-          version: "1.33.1"
+    uses: codespider/.github/.github/workflows/zizmor.yml@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
 
   ci-result:
     name: CI result
     # always(): a skipped aggregate would count as passing in branch
     # protection, so it must run (and fail) even when its needs did not pass.
     if: ${{ always() }}
-    # Required jobs. Keep this list and REQUIRED_JOBS below identical.
-    needs: [lock-and-test, lambda-smoke, radar-lambda-smoke, secrets, sast, zizmor]
+    needs: [lock-and-test, lambda-smoke, radar-lambda-smoke, secrets, ruff, sast, zizmor]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      # Fails closed: an empty list, a mismatch between needs and
-      # REQUIRED_JOBS, or any result other than "success" (failure,
-      # cancelled, skipped, missing, empty, unknown) fails this check.
-      - name: Check required jobs
-        shell: bash
-        env:
-          REQUIRED_JOBS: lock-and-test lambda-smoke radar-lambda-smoke secrets sast zizmor
-          NEEDS_JSON: ${{ toJSON(needs) }}
-        run: |
-          set -euo pipefail
-          read -r -a required <<< "${REQUIRED_JOBS}"
-          if [ "${#required[@]}" -eq 0 ]; then
-            echo "::error title=CI result::No required jobs are configured."
-            exit 1
-          fi
-          declared="$(jq -r 'keys | join(" ")' <<< "${NEEDS_JSON}")"
-          expected="$(printf '%s\n' "${required[@]}" | LC_ALL=C sort | paste -sd ' ' -)"
-          if [ "${declared}" != "${expected}" ]; then
-            echo "::error title=CI result::needs (${declared}) does not match REQUIRED_JOBS (${expected})."
-            exit 1
-          fi
-          failed=0
-          for job in "${required[@]}"; do
-            result="$(jq -r --arg job "${job}" '.[$job].result // "missing"' <<< "${NEEDS_JSON}")"
-            if [ "${result}" = "success" ]; then
-              echo "${job}: success"
-            else
-              echo "::error title=CI result::Required job '${job}' finished with '${result:-empty}'."
-              failed=1
-            fi
-          done
-          exit "${failed}"
+      - uses: codespider/.github/.github/actions/ci-result@da0a35cc1ec561117477b1a9f42c96869c4a75b1 # v0.1.0
+        with:
+          required-jobs: lock-and-test lambda-smoke radar-lambda-smoke secrets ruff sast zizmor
+          needs-json: ${{ toJSON(needs) }}

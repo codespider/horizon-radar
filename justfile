@@ -13,18 +13,36 @@ export UV_CONFIG_FILE := "/dev/null"
 default:
     @just --list
 
-# Install/refresh the workspace virtualenv from uv.lock
+# Install the locked workspace environment (never updates uv.lock; run `just lock` after editing dependencies)
 sync:
-    uv sync --all-packages
+    uv sync --locked --all-packages
 
 # Re-resolve dependencies and update uv.lock
 lock:
     uv lock
 
-# Check lock consistency and audit all locked dependencies
-audit:
+# Verify uv.lock is consistent with the workspace's pyproject.toml files
+lock-check:
     uv lock --check
+
+# Audit all locked dependencies for known vulnerabilities (needs network)
+audit:
     uv audit --frozen --preview-features audit-command
+
+# Ruff lint with the CI-pinned version (does not modify files)
+lint:
+    uvx ruff@0.17.7 check
+
+# Run the test suite. Database tests skip unless TEST_DATABASE_URL is set; CI also sets REQUIRE_DB_TESTS=1
+test:
+    uv run --locked pytest
+
+# Run the suite against local Postgres with the database tests mandatory (starts the db container; run `just db-schema` once first)
+test-integration: db-up
+    TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar REQUIRE_DB_TESTS=1 uv run --locked pytest
+
+# Lint and tests (hosted CI runs the tests against a Postgres service container)
+check: lint test
 
 # Scan git history and the worktree for secrets with the CI-pinned gitleaks
 secrets:
@@ -96,17 +114,21 @@ secrets:
     esac
     "${work_dir}/gitleaks" detect --source . --redact --verbose
 
-# Run the same static analysis checks as CI
+# Semgrep with the CI-pinned version and rulesets (Ruff runs in `lint`)
 sast:
-    uvx ruff@0.17.7 check
     uvx --from 'semgrep==1.189.0' semgrep scan --config p/python --config p/secrets --error --metrics=off
 
 # Audit GitHub Actions workflows with CI's offline zizmor settings
 zizmor:
     uvx zizmor@1.33.1 --offline .
 
-# Run every security scan locally; pytest remains a separate command
-security: audit secrets sast zizmor
+# Run every local scan: audit, gitleaks, Ruff, Semgrep, zizmor (hosted CI runs them as separate jobs)
+security: audit secrets lint sast zizmor
+
+# Reproduce the applicable CI checks locally. Not covered: the Postgres-backed
+# tests (`just test-integration`) and the Lambda smoke tests (`just lambda-smoke`,
+# need Docker; CI runs them on arm64).
+ci-checks: lock-check sync check build security
 
 # Build distributions for every workspace member
 build:
@@ -271,6 +293,6 @@ _smoke-radar: _build-radar
 _deploy-radar: _build-radar
     @{{just_executable()}} _upload build/radar-lambda.zip "$RADAR_LAMBDA_FUNCTION_NAME"
 
-# Install the git pre-push hook (runs secrets, sast, zizmor)
+# Install the git pre-push hook (runs secrets, lint, sast, zizmor)
 hooks:
     uvx pre-commit install
