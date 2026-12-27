@@ -1,5 +1,6 @@
 # horizon-radar
-Horizon Radar — A personal intelligence system for high-signal technical awareness.
+
+Horizon Radar is a personal intelligence system for high-signal technical awareness.
 
 See `_docs/vision.md` for where this is headed — today it's one CLI
 (`apps/radar`) scanning one source; the roadmap covers more sources,
