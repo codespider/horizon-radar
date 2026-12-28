@@ -28,7 +28,7 @@ _SSM_SETTINGS = {
     "nvidia_api_key": ("NVIDIA_API_KEY", "nvidia-api-key"),
     "openai_api_key": ("OPENAI_API_KEY", "openai-api-key"),
     "anthropic_api_key": ("ANTHROPIC_API_KEY", "anthropic-api-key"),
-    "database_url": ("DATABASE_URL", "database-url"),
+    "database_url": ("DATABASE_URL", "DATABASE_URL"),
 }
 
 

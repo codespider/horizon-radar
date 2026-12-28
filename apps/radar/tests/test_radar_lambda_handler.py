@@ -178,7 +178,7 @@ OR_PARAM = f"{PREFIX}/openrouter-api-key"
 NV_PARAM = f"{PREFIX}/nvidia-api-key"
 OA_PARAM = f"{PREFIX}/openai-api-key"
 AN_PARAM = f"{PREFIX}/anthropic-api-key"
-DB_PARAM = f"{PREFIX}/database-url"
+DB_PARAM = f"{PREFIX}/DATABASE_URL"
 
 
 class FakeSsm:

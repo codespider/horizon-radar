@@ -52,15 +52,15 @@ When `RADAR_SSM_PREFIX` is set, the handler SHALL request provider keys not alre
 ## ADDED Requirements
 
 ### Requirement: Database URL can come from SSM Parameter Store
-When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/database-url` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank database URL SHALL leave DSQL available as the fallback.
+When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/DATABASE_URL` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank database URL SHALL leave DSQL available as the fallback.
 
 #### Scenario: Database URL fetched from SSM
 - **WHEN** `DATABASE_URL` is unset or blank and `RADAR_SSM_PREFIX` is set
-- **THEN** `<prefix>/database-url` is requested in the same decrypted call as any provider keys that need fetching, and its nonblank value configures the database URL
+- **THEN** `<prefix>/DATABASE_URL` is requested in the same decrypted call as any provider keys that need fetching, and its nonblank value configures the database URL
 
 #### Scenario: Database URL environment variable wins
 - **WHEN** `DATABASE_URL` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
-- **THEN** `<prefix>/database-url` is not requested and the environment value configures the database URL
+- **THEN** `<prefix>/DATABASE_URL` is not requested and the environment value configures the database URL
 
 #### Scenario: Blank database URL falls back to DSQL
 - **WHEN** the database URL is missing or blank from both the environment and SSM, and `DSQL_ENDPOINT` is configured
