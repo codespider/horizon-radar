@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Iterable
 
 from pydantic import ValidationError
 
@@ -13,7 +14,7 @@ ATTEMPTS_PER_CANDIDATE = 2
 def evaluate_story(
     story: Story,
     system_prompt: str,
-    candidates: list[tuple[LLMProvider, str]],
+    candidates: Iterable[tuple[LLMProvider, str]],
 ) -> ScoredStory | None:
     user_content = _story_to_user_content(story)
     seen: set[tuple[str, str]] = set()

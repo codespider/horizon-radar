@@ -4,24 +4,34 @@ report them (exit code for the CLI, a failed invocation for Lambda)."""
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import date
+from functools import cache
 from pathlib import Path
 
 import httpx
 from pydantic import BaseModel
 
+from radar.anthropic import AnthropicClient
 from radar.evaluator import evaluate_story
 from radar.models import Story
 from radar.nvidia import NvidiaClient
+from radar.openai import OpenAIClient
 from radar.openrouter import ModelInfo, OpenRouterClient
-from radar.providers import LLMProvider
-from radar.settings import Settings
+from radar.providers import LLMProvider, validate_api_url
+from radar.settings import ProviderName, Settings
 from radar.sources.hackernews import HackerNewsSource
 from radar.store import Store, has_usable_external_id
 from radar.writer import write_report
 
 logger = logging.getLogger(__name__)
+
+_PROVIDERS = {
+    "openai": (OpenAIClient, "api.openai.com"),
+    "anthropic": (AnthropicClient, "api.anthropic.com"),
+    "nvidia": (NvidiaClient, "integrate.api.nvidia.com"),
+    "openrouter": (OpenRouterClient, "openrouter.ai"),
+}
 
 
 class ScanError(RuntimeError):
@@ -37,6 +47,22 @@ class ScanSummary(BaseModel):
     report_path: Path | None = None
 
 
+def check_scan_config(settings: Settings) -> None:
+    enabled = [provider for provider in settings.llm.provider_order if settings.provider_key(provider)]
+    if not enabled:
+        keys = ", ".join(f"{provider.upper()}_API_KEY" for provider in settings.llm.provider_order)
+        raise ScanError(f"Set at least one API key for the configured providers: {keys}.")
+    try:
+        for provider in enabled:
+            config = getattr(settings.llm, provider)
+            validate_api_url(config.base_url, _PROVIDERS[provider][1])
+        hn = settings.sources.hackernews
+        if hn.enabled and hn.backend == "algolia":
+            validate_api_url(hn.base_url, "hn.algolia.com")
+    except ValueError as exc:
+        raise ScanError(str(exc)) from None
+
+
 def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
     stories: list[Story] = []
     hn = settings.sources.hackernews
@@ -46,42 +72,14 @@ def _fetch_stories(settings: Settings, client: httpx.Client) -> list[Story]:
     return stories
 
 
-class _FreeCheckedProvider:
-    """Runs a check once, before the wrapped provider's first call."""
-
-    def __init__(self, inner: LLMProvider, check: Callable[[], None]) -> None:
-        self._inner = inner
-        self._check = check
-        self._checked = False
-        self.name = inner.name
-
-    def chat_completion(self, model_id: str, system_prompt: str, user_content: str) -> str:
-        if not self._checked:
-            self._check()  # raises ScanError if a curated model is no longer free
-            self._checked = True
-        return self._inner.chat_completion(model_id, system_prompt, user_content)
-
-
 def _build_candidates(
     settings: Settings,
-    openrouter: LLMProvider,
-    nvidia: NvidiaClient,
-    openrouter_free_models: list[ModelInfo],
-) -> list[tuple[LLMProvider, str]]:
-    candidates: list[tuple[LLMProvider, str]] = []
-    for provider in settings.llm.provider_order:
-        if provider == "nvidia":
-            candidates.extend((nvidia, model_id) for model_id in settings.llm.nvidia.models)
-        elif provider == "openrouter":
-            curated = settings.llm.openrouter.models
-            candidates.extend((openrouter, model_id) for model_id in curated)
-            fallback_models = sorted(
-                openrouter_free_models, key=lambda m: m.context_length or 0, reverse=True
-            )
-            candidates.extend(
-                (openrouter, model.id) for model in fallback_models if model.id not in curated
-            )
-    return candidates
+    providers: dict[ProviderName, LLMProvider],
+    openrouter_models: Callable[[], list[str]],
+) -> Iterator[tuple[LLMProvider, str]]:
+    for name, provider in providers.items():
+        models = openrouter_models() if name == "openrouter" else getattr(settings.llm, name).models
+        yield from ((provider, model_id) for model_id in models)
 
 
 def _check_openrouter_models_are_free(settings: Settings, openrouter_free_models: list[ModelInfo]) -> None:
@@ -103,30 +101,31 @@ def prompt_version(prompt: str) -> str:
 def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanSummary:
     """Fetch, score and store new stories. Writes the markdown report only when
     `report_dir` is given. Raises ScanError on a systemic failure."""
-    with httpx.Client(timeout=30) as client:
-        openrouter = OpenRouterClient(
-            client, settings.openrouter_api_key.get_secret_value(), base_url=settings.llm.openrouter.base_url
-        )
-        nvidia = NvidiaClient(
-            client, settings.nvidia_api_key.get_secret_value(), base_url=settings.llm.nvidia.base_url
-        )
+    check_scan_config(settings)
+    with httpx.Client(timeout=30, trust_env=False) as client:
+        providers = {
+            name: _PROVIDERS[name][0](client, key, base_url=getattr(settings.llm, name).base_url)
+            for name in settings.llm.provider_order
+            if (key := settings.provider_key(name))
+        }
 
-        # OpenRouter's free catalog is volatile enough that a model can go
-        # paid without warning (§5.2). The catalog is fetched once up front
-        # (free, and needed for fallback candidates), but the curated-model
-        # check runs lazily, just before the first OpenRouter call, so a
-        # stale entry doesn't block scans that NVIDIA fully handles. Any
-        # OpenRouter use still fails fast before a call that could charge.
-        openrouter_enabled = "openrouter" in settings.llm.provider_order
-        openrouter_free_models = openrouter.list_free_models() if openrouter_enabled else []
-        guarded_openrouter = _FreeCheckedProvider(
-            openrouter, lambda: _check_openrouter_models_are_free(settings, openrouter_free_models)
-        )
+        @cache
+        def openrouter_models() -> list[str]:
+            openrouter = providers.get("openrouter")
+            assert isinstance(openrouter, OpenRouterClient)
+            try:
+                catalog = openrouter.list_free_models()
+            except (httpx.HTTPError, KeyError, TypeError, ValueError):
+                logger.warning("Cannot load OpenRouter's free catalog; skipping OpenRouter")
+                return []
+            _check_openrouter_models_are_free(settings, catalog)
+            curated = settings.llm.openrouter.models
+            fallback = sorted(catalog, key=lambda m: m.context_length or 0, reverse=True)
+            return [*curated, *(model.id for model in fallback if model.id not in curated)]
 
         system_prompt = settings.prompt_path.read_text()
         version = prompt_version(system_prompt)
         stories = _fetch_stories(settings, client)
-        candidates = _build_candidates(settings, guarded_openrouter, nvidia, openrouter_free_models)
 
         scored = []
         skipped = 0
@@ -141,7 +140,7 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
                 continue
 
             attempted += 1
-            result = evaluate_story(story, system_prompt, candidates)
+            result = evaluate_story(story, system_prompt, _build_candidates(settings, providers, openrouter_models))
             if result is None:
                 if attempted == 1:
                     raise ScanError(

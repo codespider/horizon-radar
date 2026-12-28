@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -44,8 +44,13 @@ DEFAULT_TOML_PATH = CONFIG_DIR / "settings.toml"
 DEFAULT_PROMPT_PATH = CONFIG_DIR / "prompt.md"
 
 
-ProviderName = Literal["nvidia", "openrouter"]
+ProviderName = Literal["openai", "anthropic", "nvidia", "openrouter"]
 HackerNewsBackend = Literal["algolia", "rss"]
+
+
+class NonSecretTomlSettingsSource(TomlConfigSettingsSource):
+    def __call__(self) -> dict[str, Any]:
+        return {name: value for name, value in super().__call__().items() if name in {"radar", "llm", "sources"}}
 
 
 class RadarConfig(BaseModel):
@@ -76,8 +81,17 @@ class LLMConfig(BaseModel):
     # candidates (its curated models, plus for openrouter its live free
     # catalog) are exhausted — see evaluator.py and PRD §5.2.
     provider_order: list[ProviderName] = Field(min_length=1)
+    openai: LLMProviderConfig | None = None
+    anthropic: LLMProviderConfig | None = None
     nvidia: LLMProviderConfig
     openrouter: LLMProviderConfig
+
+    @model_validator(mode="after")
+    def check_ordered_configs(self):
+        for provider in self.provider_order:
+            if getattr(self, provider) is None:
+                raise ValueError(f"Missing llm.{provider} configuration")
+        return self
 
 
 class Settings(DbSettings):
@@ -93,8 +107,10 @@ class Settings(DbSettings):
     # model_dump(mode="json") all show "**********" instead of the real
     # value — call .get_secret_value() explicitly where the raw key is
     # actually needed (only in each provider client's construction).
-    openrouter_api_key: SecretStr
-    nvidia_api_key: SecretStr
+    openai_api_key: SecretStr | None = None
+    anthropic_api_key: SecretStr | None = None
+    openrouter_api_key: SecretStr | None = None
+    nvidia_api_key: SecretStr | None = None
 
     # Non-secret config — no fallback defaults here on purpose.
     # config/settings.toml is the single source of truth for these; a
@@ -110,6 +126,10 @@ class Settings(DbSettings):
     output_dir: Path = Path("output")
     prompt_path: Path = DEFAULT_PROMPT_PATH
 
+    def provider_key(self, provider: ProviderName) -> str:
+        key = getattr(self, f"{provider}_api_key")
+        return key.get_secret_value().strip() if key is not None else ""
+
     @classmethod
     def settings_customise_sources(
         cls,
@@ -123,7 +143,7 @@ class Settings(DbSettings):
             init_settings,
             env_settings,
             dotenv_settings,
-            TomlConfigSettingsSource(settings_cls),
+            NonSecretTomlSettingsSource(settings_cls),
             file_secret_settings,
         )
 

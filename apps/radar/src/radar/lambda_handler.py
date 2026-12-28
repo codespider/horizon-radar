@@ -14,7 +14,7 @@ import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import ValidationError
 
-from radar.scan import ScanError, run_scan
+from radar.scan import ScanError, check_scan_config, run_scan
 from radar.settings import Settings, get_settings
 from radar.store import Store
 from radar_db import ConfigError, check_configured
@@ -23,9 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 # Settings field -> (env var that wins, SSM parameter suffix under RADAR_SSM_PREFIX)
-_SSM_KEYS = {
+_SSM_SETTINGS = {
     "openrouter_api_key": ("OPENROUTER_API_KEY", "openrouter-api-key"),
     "nvidia_api_key": ("NVIDIA_API_KEY", "nvidia-api-key"),
+    "openai_api_key": ("OPENAI_API_KEY", "openai-api-key"),
+    "anthropic_api_key": ("ANTHROPIC_API_KEY", "anthropic-api-key"),
+    "database_url": ("DATABASE_URL", "database-url"),
 }
 
 
@@ -33,17 +36,17 @@ def _ssm_client() -> Any:
     return boto3.client("ssm")
 
 
-def _keys_from_ssm() -> dict[str, str]:
-    """Fetch the API keys not already set as env vars from SecureString parameters
-    under RADAR_SSM_PREFIX, in one request. No prefix, no SSM call. Errors name
-    the parameter or the AWS error code, never a value."""
+def _settings_from_ssm() -> dict[str, str]:
+    """Fetch keys and a database URL not set as nonblank env vars from SecureStrings
+    under RADAR_SSM_PREFIX, in one request. Missing parameters are optional.
+    No prefix, no SSM call. Request errors name the AWS error code, never a value."""
     prefix = os.environ.get("RADAR_SSM_PREFIX")
     if not prefix:
         return {}
     wanted = {
         field: f"{prefix.rstrip('/')}/{suffix}"
-        for field, (env_var, suffix) in _SSM_KEYS.items()
-        if not os.environ.get(env_var)
+        for field, (env_var, suffix) in _SSM_SETTINGS.items()
+        if not os.environ.get(env_var, "").strip()
     }
     if not wanted:
         return {}
@@ -51,18 +54,18 @@ def _keys_from_ssm() -> dict[str, str]:
         response = _ssm_client().get_parameters(Names=list(wanted.values()), WithDecryption=True)
     except (BotoCoreError, ClientError) as exc:
         code = exc.response["Error"]["Code"] if isinstance(exc, ClientError) else type(exc).__name__
-        raise ScanError(f"Cannot read API keys from SSM ({code})") from None
+        raise ScanError(f"Cannot read configuration from SSM ({code})") from None
     values = {p["Name"]: p["Value"] for p in response.get("Parameters", [])}
-    missing = sorted(name for name in wanted.values() if name not in values)
-    if missing:
-        raise ScanError(f"SSM parameters not found: {', '.join(missing)}")
-    return {field: values[name] for field, name in wanted.items()}
+    return {field: values[name] for field, name in wanted.items() if name in values}
 
 
 def _load_settings() -> Settings:
-    overrides = _keys_from_ssm()  # before any source, provider or database call
+    overrides = _settings_from_ssm()  # before any source, provider or database call
     try:
-        return get_settings(**overrides)
+        settings = get_settings(**overrides)
+        if settings.database_url is not None and not settings.database_url.strip():
+            settings.database_url = None
+        return settings
     except ValidationError as exc:
         # pydantic's own message echoes the raw input values (possibly the other
         # API key), so report only which settings are missing or invalid.
@@ -108,6 +111,7 @@ def _open_store(settings: Settings) -> Store:
 def handler(event: dict[str, Any] | None, context: Any) -> dict[str, Any]:
     logging.getLogger().setLevel(logging.INFO)
     settings = _load_settings()
+    check_scan_config(settings)
 
     event = event or {}
     if event.get("dry_run") is True:

@@ -1,6 +1,5 @@
 # radar — non-secret configuration, checked into git.
-# See _docs/prds/radar/PRD.md §5.3. Secrets (OPENROUTER_API_KEY,
-# NVIDIA_API_KEY) live in the repo-root .env, not here.
+# See _docs/prds/radar/PRD.md §5.3. API keys live in the repo-root .env, not here.
 
 [radar]
 score_threshold = 50
@@ -16,7 +15,18 @@ base_url = "https://hn.algolia.com/api/v1"
 [llm]
 # Providers are tried in this order. Models within each provider are also
 # tried in order before falling through to the next provider (§5.2).
-provider_order = ["nvidia", "openrouter"]
+# Providers without a key are skipped. OpenAI and Anthropic may incur charges.
+provider_order = ["openai", "anthropic", "nvidia", "openrouter"]
+
+
+[llm.openai]
+base_url = "https://api.openai.com/v1"
+models = ["gpt-4.1-mini"]
+
+
+[llm.anthropic]
+base_url = "https://api.anthropic.com/v1"
+models = ["claude-haiku-4-5-20251001"]
 
 
 [llm.nvidia]
