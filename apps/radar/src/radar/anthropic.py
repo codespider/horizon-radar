@@ -2,7 +2,7 @@ import re
 
 import httpx
 
-from radar.providers import ProviderError, post_json, validate_api_url
+from radar.providers import ProviderError, log_usage, post_json, validate_api_url
 
 BASE_URL = "https://api.anthropic.com/v1"
 
@@ -31,6 +31,7 @@ class AnthropicClient:
                 "messages": [{"role": "user", "content": user_content}],
             },
         )
+        log_usage(self.name, model_id, data, "input_tokens", "output_tokens")
         blocks = data.get("content")
         if isinstance(blocks, list):
             text = "".join(

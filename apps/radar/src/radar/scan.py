@@ -130,7 +130,7 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
         scored = []
         skipped = 0
         attempted = 0
-        for story in stories:
+        for position, story in enumerate(stories, 1):
             if not has_usable_external_id(story):
                 logger.warning("story %r has no external_id, skipping", story.title)
                 continue
@@ -140,6 +140,7 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
                 continue
 
             attempted += 1
+            logger.info("[%d/%d] scoring %s", position, len(stories), story.external_id)
             result = evaluate_story(story, system_prompt, _build_candidates(settings, providers, openrouter_models))
             if result is None:
                 if attempted == 1:
@@ -151,6 +152,10 @@ def run_scan(settings: Settings, store: Store, report_dir: Path | None) -> ScanS
                 continue
             store.save(result, version)
             scored.append(result)
+            logger.info(
+                "[%d/%d] scored %s with %s:%s (%d scored, %d skipped so far)",
+                position, len(stories), story.external_id, result.provider, result.model, len(scored), skipped,
+            )
 
         feed = store.list_feed(settings.radar.score_threshold)
         report_path = (
