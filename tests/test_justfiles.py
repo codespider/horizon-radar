@@ -328,3 +328,12 @@ def test_podman_compose_wrapper_is_classified_by_its_version_line_not_its_banner
                                         "STUB_PODMAN_MADE": "horizon-radar_db_1\n"})
     assert result.returncode != 0 and "(docker-compose)" in result.stderr
     assert not [c for c in calls(repo) if c[0] == "podman" and _args(c).startswith("compose -p")]
+
+
+def test_radar_scan_is_the_same_command_as_radar_run_scan_from_both_places(repo):
+    run(repo, "radar", "run", "scan")
+    run(repo, "radar", "scan")
+    run(repo, "scan", cwd=repo.root / "apps/radar")
+    uv = [c for c in calls(repo) if c[0] == "uv"]
+    assert len(uv) == 3 and len({(c[1], _args(c)) for c in uv}) == 1
+    assert _args(uv[0]) == "run --package radar radar scan"
