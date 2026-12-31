@@ -92,3 +92,34 @@ def test_check_configured_rejects_empty_settings(captured):
     with pytest.raises(db.ConfigError):
         db.check_configured(Settings())
     assert captured == {}
+
+
+def test_iam_mode_connects_to_the_dsql_host_in_database_url_with_a_token_and_full_tls(captured):
+    fake = FakeDsql()
+    s = Settings(database_url="postgresql://radar_ingestion:ignored-pw@abc.dsql.eu-west-1.on.aws/postgres", database_iam=True)
+    db.connect(s, dsql_client=lambda region: fake)
+    kw = captured["kwargs"]
+    assert fake.calls == [("user", "abc.dsql.eu-west-1.on.aws", "eu-west-1")]
+    assert (kw["host"], kw["port"], kw["dbname"], kw["user"]) == ("abc.dsql.eu-west-1.on.aws", 5432, "postgres", "radar_ingestion")
+    assert kw["password"] == "TOKEN" and kw["sslmode"] == "verify-full"
+    assert "args" not in captured or captured["args"] == ()
+
+
+def test_iam_mode_with_the_admin_role_uses_the_admin_token(captured):
+    fake = FakeDsql()
+    s = Settings(database_url="postgresql://admin@abc.dsql.us-east-2.on.aws/postgres", database_iam=True, dsql_region="eu-west-1")
+    db.connect(s, dsql_client=lambda region: fake)
+    assert fake.calls == [("admin", "abc.dsql.us-east-2.on.aws", "eu-west-1")]
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://radar:radar@127.0.0.1:5433/radar",
+    "postgresql://radar_dev:secret-pw@db.example.com/postgres",
+    "postgresql://abc.dsql.eu-west-1.on.aws/postgres",
+    "mysql://radar_dev@abc.dsql.eu-west-1.on.aws/postgres",
+])
+def test_iam_mode_refuses_urls_that_are_not_a_dsql_cluster_with_a_role(captured, url):
+    with pytest.raises(db.ConfigError) as exc:
+        db.connect(Settings(database_url=url, database_iam=True), dsql_client=_no_aws)
+    assert "secret-pw" not in str(exc.value) and "radar:radar" not in str(exc.value)
+    assert captured == {}

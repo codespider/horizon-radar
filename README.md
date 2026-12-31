@@ -41,6 +41,8 @@ to keep using NVIDIA and OpenRouter. `feed` does not need an LLM key;
 with `DSQL_ENDPOINT` (+ `DSQL_USER`, `DB_SCHEMA`; see the API section). With neither set, `scan`
 and `feed` exit with a configuration error before doing anything else.
 
+**Scanning into production (Aurora DSQL):** `radar scan --production` treats `DATABASE_URL` as the cluster and role (`postgresql://radar_ingestion@<cluster>.dsql.<region>.on.aws/postgres`; a password in it is ignored), connects with a short-lived IAM token (`dsql:DbConnect`, or `DbConnectAdmin` for `admin`) over `sslmode=verify-full`, and uses schema `radar` unless `DB_SCHEMA` is set. It prints the target host first. Without the flag the same URL is used as a plain Postgres URL (local). It refuses a URL that is not a DSQL cluster with a role, and the role needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `role.sql`).
+
 ```
 just radar run scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
 just radar run feed               # print stored stories above the score threshold (no LLM calls)
@@ -117,7 +119,7 @@ Flyway is the only way the schema changes. Migrations are `libs/db/sql/migration
 - **Applied migrations are immutable.** Change the schema with a new, higher-numbered file; `just db validate` fails on an edited file (checksum) or a badly named one.
 - **One DDL statement per file**, and no foreign keys, sequences, triggers or synchronous secondary indexes, so the same file runs on local Postgres and Aurora DSQL. A new column is nullable without a default.
 - Role grants (`apps/api/sql/role.sql`) and seed data (`apps/api/sql/seed.sql`) are not migrations.
-- `just db status|validate|migrate` default to `local`. `production` must be named, needs `DSQL_ENDPOINT` and `AWS_REGION` plus AWS credentials, and generates a short-lived IAM token that only the Flyway process sees (it is never an argument, a file or output). Clean is disabled; nothing baselines or repairs automatically.
+- `just db status|validate|migrate` default to `local`. `production` must be named. It reads the cluster, database and role from `DATABASE_URL` (for example `postgresql://radar_dev@<cluster>.dsql.<region>.on.aws/postgres`; a password in it is ignored, and a local or non-DSQL URL is refused), needs AWS credentials (the region comes from `AWS_REGION` or the host), and generates a short-lived IAM token that only the Flyway process sees (it is never an argument, a file or output). Clean is disabled; nothing baselines or repairs automatically.
 
 **Install.** `brew install flyway`, plus the Aurora DSQL plugin 3.0.0 (`aurora-dsql-flyway-support-3.0.0.jar`) in `~/.local/share/flyway/plugins/`, linked into Flyway's `libexec/lib/flyway/` directory. Tested pair: Flyway OSS 13.15.0 and plugin 3.0.0. **A Homebrew upgrade of Flyway replaces that directory and removes the link**; check it with `ls -l "$(brew --prefix flyway)/libexec/lib/flyway/" | grep dsql` and re-create it (`ln -s ~/.local/share/flyway/plugins/aurora-dsql-flyway-support-3.0.0.jar "$(brew --prefix flyway)/libexec/lib/flyway/"`) if it is gone. The plugin is not needed for local work.
 

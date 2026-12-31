@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 import psycopg
@@ -33,10 +34,30 @@ def _open_store(settings: Settings) -> Store:
         raise typer.Exit(1)
 
 
+def _use_production(settings: Settings) -> None:
+    """Treat DATABASE_URL as an Aurora DSQL cluster + role and connect with an IAM token."""
+    settings.database_iam = True
+    if "db_schema" not in settings.model_fields_set:
+        settings.db_schema = "radar"  # DSQL keeps the tables in the radar schema
+    if not settings.database_url:
+        typer.secho("--production needs DATABASE_URL (postgresql://<role>@<cluster>.dsql.<region>.on.aws/postgres)", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    host = urlsplit(settings.database_url).hostname
+    typer.secho(f"PRODUCTION: scanning into Aurora DSQL at {host}, schema {settings.db_schema}", fg=typer.colors.YELLOW)
+
+
 @app.command()
-def scan() -> None:
+def scan(
+    production: bool = typer.Option(
+        False,
+        "--production",
+        help="Write to Aurora DSQL: DATABASE_URL names the cluster and role; connects with an IAM token.",
+    ),
+) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
+    if production:
+        _use_production(settings)
     try:
         check_scan_config(settings)
         store = _open_store(settings)

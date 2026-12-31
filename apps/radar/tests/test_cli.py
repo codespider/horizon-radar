@@ -4,6 +4,7 @@ import httpx
 import psycopg
 import pytest
 import respx
+import typer
 from fakes import FakeStoryRepository
 from helpers import (
     ALGOLIA_URL,
@@ -459,3 +460,34 @@ def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch, fresh_schema):
 
     with psycopg.connect(url) as conn:
         assert conn.execute("SELECT count(*) FROM ranked_stories").fetchone()[0] == 2
+
+
+def test_production_flag_switches_to_iam_mode_with_the_radar_schema(direct_settings, monkeypatch):
+    direct_settings.database_url = "postgresql://radar_ingestion:pw-123@abc.dsql.eu-west-1.on.aws/postgres"
+    seen = {}
+
+    def open_store(settings):
+        seen["iam"], seen["schema"] = settings.database_iam, settings.db_schema
+        raise typer.Exit(1)
+
+    monkeypatch.setattr(cli_module, "_open_store", open_store)
+    result = runner.invoke(app, ["scan", "--production"])
+
+    assert result.exit_code == 1 and seen == {"iam": True, "schema": "radar"}
+    assert "abc.dsql.eu-west-1.on.aws" in result.output and "pw-123" not in result.output
+
+
+@respx.mock
+def test_scan_without_the_flag_stays_in_url_mode(direct_settings):
+    direct_settings.database_url = "postgresql://radar:radar@127.0.0.1:5433/radar"
+    respx.get(ALGOLIA_URL).respond(json={"hits": []})
+    result = runner.invoke(app, ["scan"])
+    assert result.exit_code == 0, result.exception
+    assert direct_settings.database_iam is False and direct_settings.db_schema == "public"
+
+
+def test_production_flag_requires_database_url(direct_settings, monkeypatch):
+    direct_settings.database_url = None
+    monkeypatch.setattr(cli_module, "_open_store", lambda s: pytest.fail("no DB call expected"))
+    result = runner.invoke(app, ["scan", "--production"])
+    assert result.exit_code == 1 and "DATABASE_URL" in result.output

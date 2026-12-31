@@ -10,6 +10,9 @@ class DbSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     database_url: str | None = None
+    # True: DATABASE_URL names an Aurora DSQL cluster and role (postgresql://<role>@<cluster>.dsql.<region>.on.aws/postgres)
+    # and the connection uses a short-lived IAM token instead of a password (set by `radar scan --production`).
+    database_iam: bool = False
     dsql_endpoint: str | None = None
     # Schema holding ranked_stories (local Docker uses public; DSQL uses radar).
     db_schema: str = "public"
