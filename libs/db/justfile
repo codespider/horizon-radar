@@ -57,39 +57,25 @@ _flyway command env:
         local|production) ;;
         *) echo "Unsupported environment '{{env}}': use local or production" >&2; exit 2 ;;
     esac
+    # Settings from the caller's environment (FLYWAY_BASELINE_ON_MIGRATE, FLYWAY_URL, ...) must not change
+    # what an ordinary run does: drop them all, and force baselining off below (a command-line option
+    # outranks every config file). The only baseline is the separately approved one in the runbook.
+    while IFS= read -r name; do unset "$name"; done < <(compgen -e FLYWAY_ || true)
     command -v flyway >/dev/null || { echo "flyway not found (brew install flyway; see README)" >&2; exit 1; }
     if [[ "{{env}}" == production ]]; then
         # DATABASE_URL (the same variable the app uses) names the cluster host, port, database and role.
         # Only those are read from it; any password in it is ignored and the URL is never printed.
         : "${DATABASE_URL:?Set DATABASE_URL to the Aurora DSQL URL (postgresql://<role>@<cluster>.dsql.<region>.on.aws/postgres)}"
-        parsed="$(python3 -I - <<'PY'
-    import os, sys
-    from urllib.parse import urlsplit
-    try:
-        u = urlsplit(os.environ["DATABASE_URL"])
-        host, port, user = u.hostname or "", u.port or 5432, u.username or ""
-    except ValueError:
-        sys.exit("DATABASE_URL is not a valid URL")
-    if u.scheme not in ("postgres", "postgresql"):
-        sys.exit("DATABASE_URL must be a postgresql:// URL")
-    if host in ("127.0.0.1", "::1", "localhost") or ".dsql" not in host:
-        sys.exit("production needs DATABASE_URL to point at an Aurora DSQL cluster (<id>.dsql.<region>.on.aws), not " + ("a local database" if host in ("127.0.0.1", "::1", "localhost") else "this host"))
-    if not user:
-        sys.exit("DATABASE_URL must name the database role (for example radar_dev@<cluster>...)")
-    print(host); print(port); print(u.path.lstrip("/") or "postgres"); print(user)
-    PY
-        )"
-        { read -r host; read -r port; read -r database; read -r dbuser; } <<<"$parsed"
-        region="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
-        if [[ -z "$region" && "$host" =~ \.dsql\.([a-z0-9-]+)\.on\.aws$ ]]; then region="${BASH_REMATCH[1]}"; fi
-        [[ -n "$region" ]] || { echo "Set AWS_REGION for the DSQL cluster" >&2; exit 1; }
+        # The application's own validation: only a real DSQL cluster host (<id>.dsql.<region>.on.aws), a postgres
+        # scheme and a named role pass; the region comes from the host. It prints nothing secret.
+        parsed="$(uv run --quiet --package radar-db python -m radar_db.target)"
+        { read -r host; read -r port; read -r database; read -r dbuser; read -r region; } <<<"$parsed"
         if [[ "$dbuser" == admin ]]; then
             token="$(aws dsql generate-db-connect-admin-auth-token --hostname "$host" --region "$region")"
         else
             token="$(aws dsql generate-db-connect-auth-token --hostname "$host" --region "$region")"
         fi
         DSQL_HOST="$host" DSQL_PORT="$port" DSQL_DATABASE="$database" DSQL_DB_USER="$dbuser" \
-        FLYWAY_PASSWORD="$token" exec flyway -environment=production {{command}}
+        FLYWAY_PASSWORD="$token" exec flyway -environment=production -baselineOnMigrate=false {{command}}
     fi
-    exec env -u FLYWAY_PASSWORD -u FLYWAY_URL -u FLYWAY_USER -u FLYWAY_SCHEMAS -u FLYWAY_ENVIRONMENT \
-        flyway -environment=local {{command}}
+    exec flyway -environment=local -baselineOnMigrate=false {{command}}

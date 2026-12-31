@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,6 +13,15 @@ class DbSettings(BaseSettings):
     database_url: str | None = None
     # Override for the schema holding ranked_stories. Unset: `radar` on DSQL, `public` otherwise.
     db_schema: str | None = None
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _blank_url_is_unset(cls, value: object) -> object:
+        # A whitespace-only value must not count as configured (libpq would read it as an empty
+        # connection string and fall back to a default local connection).
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
     @property
     def schema_name(self) -> str:

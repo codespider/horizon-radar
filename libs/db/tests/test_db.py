@@ -139,3 +139,37 @@ def test_a_token_failure_is_logged_without_the_message_and_reraised(captured, ca
         db.connect(Settings(database_url="postgresql://radar_dev@e.dsql.r.on.aws/postgres"), dsql_client=lambda r: Broken())
     assert "RuntimeError" in caplog.text and "secret-thing" not in caplog.text
     assert captured == {}
+
+
+@pytest.mark.parametrize("value", ["", "   ", "\n\t"])
+def test_a_blank_database_url_counts_as_unset(value):
+    assert Settings(database_url=value).database_url is None
+    with pytest.raises(db.ConfigError):
+        db.check_configured(Settings(database_url=value))
+
+
+def test_a_blank_database_url_in_the_environment_counts_as_unset(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "   ")
+    assert Settings().database_url is None
+
+
+def test_surrounding_whitespace_is_stripped_from_a_database_url():
+    assert Settings(database_url="  postgresql://u@h/db \n").database_url == "postgresql://u@h/db"
+
+
+@pytest.mark.parametrize("host", [
+    ".dsql.eu-west-1.on.aws",
+    "-x.dsql.eu-west-1.on.aws",
+    "a.b.dsql.eu-west-1.on.aws",
+    "abc.dsql.eu-west-1.on.aws.evil.com",
+    "evil.dsql.example.com",
+])
+def test_the_dsql_host_must_match_in_full_with_a_nonempty_cluster_label(host):
+    url = f"postgresql://radar_dev@{host}/postgres"
+    assert not db.is_dsql_url(url)
+    with pytest.raises(db.ConfigError):
+        db.dsql_target(url)
+
+
+def test_a_normal_cluster_host_is_accepted_in_full():
+    assert db.dsql_target("postgresql://radar_dev@lfujxlh4tyiaopsfalxp4mqlfa.dsql.ap-south-1.on.aws")[-1] == "ap-south-1"

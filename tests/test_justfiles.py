@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,12 +23,16 @@ pytestmark = pytest.mark.skipif(not JUST, reason="just not installed (set JUST)"
 STUB = r"""#!/usr/bin/env bash
 name="$(basename "$0")"
 {
-  printf '%s|cwd=%s|uvcfg=%s|api_fn=%s|flywaypw=%s|dsql=%s|args=%s\n' "$name" "$PWD" "${UV_CONFIG_FILE-unset}" \
+  printf '%s|cwd=%s|uvcfg=%s|api_fn=%s|flywaypw=%s|dsql=%s|flybase=%s|flyurl=%s|args=%s\n' "$name" "$PWD" "${UV_CONFIG_FILE-unset}" \
     "${API_LAMBDA_FUNCTION_NAME-unset}" "$([[ -n "${FLYWAY_PASSWORD-}" ]] && echo set || echo unset)" \
-    "${DSQL_HOST-}/${DSQL_PORT-}/${DSQL_DATABASE-}/${DSQL_DB_USER-}" "$*"
+    "${DSQL_HOST-}/${DSQL_PORT-}/${DSQL_DATABASE-}/${DSQL_DB_USER-}" \
+    "${FLYWAY_BASELINE_ON_MIGRATE-unset}" "${FLYWAY_URL-unset}" "$*"
 } >> "$STUB_LOG"
 case "$name" in
   aws) case "$*" in *generate-db-connect*) echo "TOKEN-SECRET-123" ;; esac ;;
+  uv)
+    # The recipe validates DATABASE_URL with the application's own code: run it for real.
+    case "$*" in *radar_db.target*) PYTHONPATH="$REAL_DB_SRC" "$REAL_PY" -m radar_db.target || exit $? ;; esac ;;
   podman|docker)
     case "$*" in
       "compose version") printf '>>>> Executing external compose provider "docker-compose". Please see podman-compose(1) for how to disable this message. <<<<\nDocker Compose version v5.8.1\n' ;;
@@ -79,7 +84,8 @@ def run(repo, *args, cwd=None, env=None, path_only_stubs=False):
     full_env = {k: v for k, v in os.environ.items()
                 if not k.startswith(("COMPOSE", "CONTAINER", "FLYWAY", "DSQL", "AWS", "UV_CONFIG", "CI", "STUB_"))}
     base_path = "/usr/bin:/bin" if path_only_stubs else os.environ["PATH"]
-    full_env.update(PATH=f"{repo.bin}:{base_path}", STUB_LOG=str(repo.log), HOME=str(repo.root.parent))
+    full_env.update(PATH=f"{repo.bin}:{base_path}", STUB_LOG=str(repo.log),
+                    REAL_PY=sys.executable, REAL_DB_SRC=str(REPO / "libs/db/src"), HOME=str(repo.root.parent))
     full_env.update(env or {})
     result = subprocess.run(["just", *args], cwd=cwd or repo.root, env=full_env, capture_output=True, text=True,
                             timeout=60, check=False)
@@ -223,6 +229,25 @@ def test_production_reads_cluster_and_role_from_database_url_and_keeps_the_token
     assert aws == ["dsql generate-db-connect-auth-token --hostname abc.dsql.eu-west-1.on.aws --region eu-west-1"]
     everything = repo.log.read_text() + result.stdout + result.stderr
     assert "TOKEN-SECRET-123" not in everything and "urlpw-123" not in everything
+
+
+@pytest.mark.parametrize("host", ["evil.dsql.example.com", "abc.dsql.eu-west-1.on.aws.evil.com", "dsql.internal",
+                                  ".dsql.eu-west-1.on.aws", "-x.dsql.eu-west-1.on.aws", "a.b.dsql.eu-west-1.on.aws"])
+def test_production_accepts_only_a_real_dsql_cluster_host_even_with_aws_region_set(repo, host):
+    result = _prod(repo, f"postgresql://radar_dev@{host}/postgres")
+    assert result.returncode != 0 and "not an Aurora DSQL cluster" in result.stderr
+    assert "aws" not in names(repo) and "flyway" not in names(repo)
+
+
+def test_ordinary_runs_force_baselining_off_and_ignore_inherited_flyway_settings(repo):
+    hostile = {"FLYWAY_BASELINE_ON_MIGRATE": "true", "FLYWAY_URL": "jdbc:postgresql://elsewhere/x"}
+    run(repo, "db", "migrate", env=hostile)
+    result = _prod(repo, "postgresql://radar_dev@abc.dsql.eu-west-1.on.aws/postgres", **hostile)
+    assert result.returncode == 0, result.stderr
+    flyway = [c for c in calls(repo) if c[0] == "flyway"]
+    assert len(flyway) == 2
+    for call in flyway:
+        assert call[6] == "flybase=unset" and call[7] == "flyurl=unset" and "-baselineOnMigrate=false" in _args(call)
 
 
 def test_production_takes_the_region_from_the_cluster_host_and_admin_role_uses_the_admin_token(repo):

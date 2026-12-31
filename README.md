@@ -36,7 +36,7 @@ to keep using NVIDIA and OpenRouter. `feed` does not need an LLM key;
 
 ## Usage
 
-`radar` needs a database: start local Postgres first (`just db up migrate`) and set
+`radar` needs a database: start local Postgres first (`just db up && just db migrate`) and set
 `DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar` in `.env`, or point it at Aurora DSQL
 with a DSQL URL (below). With no `DATABASE_URL`, `scan`
 and `feed` exit with a configuration error before doing anything else.
@@ -110,7 +110,7 @@ just db down      # stop Postgres; the data volume is kept
 TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar_test uv run pytest
 ```
 
-A database made before Flyway (from the old `schema.sql`) has no migration history: rebuild it with `just db down`, remove the volume (`podman volume rm horizon-radar_radar-pgdata`, or `docker volume rm`), then `just db up migrate`.
+A database made before Flyway (from the old `schema.sql`) has no migration history: rebuild it with `just db down`, remove the volume (`podman volume rm horizon-radar_radar-pgdata`, or `docker volume rm`), then `just db up && just db migrate`.
 
 ### Database migrations (Flyway)
 
@@ -119,7 +119,7 @@ Flyway is the only way the schema changes. Migrations are `libs/db/sql/migration
 - **Applied migrations are immutable.** Change the schema with a new, higher-numbered file; `just db validate` fails on an edited file (checksum) or a badly named one.
 - **One DDL statement per file**, and no foreign keys, sequences, triggers or synchronous secondary indexes, so the same file runs on local Postgres and Aurora DSQL. A new column is nullable without a default.
 - Role grants (`apps/api/sql/role.sql`) and seed data (`apps/api/sql/seed.sql`) are not migrations.
-- `just db status|validate|migrate` default to `local`. `production` must be named. It reads the cluster, database and role from `DATABASE_URL` (for example `postgresql://radar_dev@<cluster>.dsql.<region>.on.aws/postgres`; a password in it is ignored, and a local or non-DSQL URL is refused), needs AWS credentials (the region comes from `AWS_REGION` or the host), and generates a short-lived IAM token that only the Flyway process sees (it is never an argument, a file or output). Clean is disabled; nothing baselines or repairs automatically.
+- `just db status|validate|migrate` default to `local`. `production` must be named. It reads the cluster, database and role from `DATABASE_URL` (for example `postgresql://radar_dev@<cluster>.dsql.<region>.on.aws/postgres`; a password in it is ignored, and anything that is not a real `<id>.dsql.<region>.on.aws` host is refused), needs AWS credentials (the region comes from the cluster host name), always passes `-baselineOnMigrate=false` and ignores any `FLYWAY_*` variables from your shell, and generates a short-lived IAM token that only the Flyway process sees (it is never an argument, a file or output). Clean is disabled; nothing baselines or repairs automatically.
 
 **Install.** `brew install flyway`, plus the Aurora DSQL plugin 3.0.0 (`aurora-dsql-flyway-support-3.0.0.jar`) in `~/.local/share/flyway/plugins/`, linked into Flyway's `libexec/lib/flyway/` directory. Tested pair: Flyway OSS 13.15.0 and plugin 3.0.0. **A Homebrew upgrade of Flyway replaces that directory and removes the link**; check it with `ls -l "$(brew --prefix flyway)/libexec/lib/flyway/" | grep dsql` and re-create it (`ln -s ~/.local/share/flyway/plugins/aurora-dsql-flyway-support-3.0.0.jar "$(brew --prefix flyway)/libexec/lib/flyway/"`) if it is gone. The plugin is not needed for local work.
 
@@ -133,7 +133,7 @@ The schema comes from the Flyway migrations (see Database migrations above): `ju
 
 **`prompt_version`** is migration V002 (one nullable column). Old rows stay NULL; new scans store the first 12 hex characters of the prompt's sha256, so scores from different prompts can be told apart.
 
-**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then migrate from V001 (primary key `(source, external_id)`). Locally: remove the volume (see above), then `just db up migrate`.
+**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then migrate from V001 (primary key `(source, external_id)`). Locally: remove the volume (see above), then `just db up && just db migrate`.
 
 Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories` and read/write access to `story_ratings`, and a `radar_ingestion` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).
 

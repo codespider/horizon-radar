@@ -149,3 +149,17 @@ def test_an_ssm_denial_fails_with_the_error_code_only(ssm_settings, monkeypatch)
     with pytest.raises(ConfigError) as exc:
         ssm_settings.get_settings()
     assert "AccessDeniedException" in str(exc.value) and "secret-detail" not in str(exc.value)
+
+
+def test_a_whitespace_only_database_url_fails_startup_instead_of_reporting_healthy(monkeypatch, tmp_path):
+    import api.settings as settings_module
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABASE_URL", "   ")
+    monkeypatch.delenv("RADAR_SSM_PREFIX", raising=False)
+    settings_module.get_settings.cache_clear()
+    try:
+        with pytest.raises(Exception, match="DATABASE_URL"):
+            handler(EVENT, None)
+    finally:
+        settings_module.get_settings.cache_clear()

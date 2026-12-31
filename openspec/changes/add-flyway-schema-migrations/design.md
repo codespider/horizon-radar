@@ -45,7 +45,7 @@ The three `V00N` files, `schema.sql` and the two dated scripts are replaced in o
 ### 3. Production access and credentials
 `just db migrate|status|validate production` runs one recipe in `libs/db/justfile` that:
 1. Validates the environment name (`local` or `production`) with an `[arg]`/shell check before anything else.
-2. For `production`, requires `DATABASE_URL` (a DSQL cluster host plus the role; local or non-DSQL hosts are refused, any password in it is ignored), with the region from `AWS_REGION` or the host and the profile from the developer's shell, and fails with a message naming the variable.
+2. For `production`, requires `DATABASE_URL` (a real `<id>.dsql.<region>.on.aws` host plus the role, validated by the application's own `radar_db.db.dsql_target`; anything else is refused, any password in it is ignored), with the region from the host and the profile from the developer's shell, and fails with a message naming the variable.
 3. Generates the token with `aws dsql generate-db-connect-auth-token` (the non-admin token for `radar_dev`, the role that owns the tables) into a shell variable and exports it as `FLYWAY_PASSWORD` for the single `flyway` command only. Never on the command line (visible in `ps`), never `set -x`, never echoed, never written to a file.
 
 Token generation lives in one private recipe so `migrate`, `status` and `validate` share it. Plugin 3.0.0 may generate IAM tokens itself; if the plugin documentation or the production-phase trial shows that, the AWS CLI step is dropped for the plugin's own mechanism and this decision is updated. The requirement (token only in-process, never logged) is the same either way.
