@@ -284,7 +284,8 @@ def test_lambda_default_target_builds_both_and_deploy_waits(repo):
 
 def test_security_recipes_are_unchanged_from_the_imported_file():
     text = (REPO / "just" / "security.just").read_text()
-    assert "version=8.30.1" in text and "uvx ruff@0.17.7 check" in text and "semgrep==1.189.0" in text
+    assert "version=8.30.1" in text and "semgrep==1.189.0" in text
+    assert "uvx ruff@0.17.7 check" in (REPO / "justfile").read_text()  # `lint` lives at the root
     assert "uvx zizmor@1.33.1 --offline ." in text and "uvx pre-commit install" in text
 
 

@@ -50,9 +50,7 @@ test-integration: db::up
 # Lint and tests (hosted CI runs the tests against a Postgres service container)
 check: lint test
 
-# Reproduce the applicable CI checks locally. Not covered: the Postgres-backed
-# tests (`just test-integration`) and the Lambda smoke tests (`just lambda-smoke`,
-# need a container engine; CI runs them on arm64).
+# Reproduce the applicable CI checks locally (not the Postgres tests: `just test-integration`; not the Lambda smoke tests: `just lambda smoke`)
 ci-checks: lock-check sync check build security
 
 # Build distributions for every workspace member
