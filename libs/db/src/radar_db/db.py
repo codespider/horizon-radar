@@ -1,3 +1,4 @@
+import logging
 import re
 from collections.abc import Callable
 from typing import Any
@@ -8,6 +9,8 @@ import psycopg
 from psycopg.rows import dict_row
 
 from radar_db.settings import DbSettings
+
+logger = logging.getLogger(__name__)
 
 DSQL_ADMIN_USER = "admin"
 DSQL_DATABASE = "postgres"
@@ -30,6 +33,15 @@ def is_dsql_url(url: str) -> bool:
         return bool(_DSQL_HOST.search(urlsplit(url).hostname or ""))
     except ValueError:
         return False
+
+
+def _caller_identity() -> str:
+    """The AWS identity that signs the token, to show which principal needs the IAM-to-role mapping.
+    Best effort, only called after a failed connect; never raises."""
+    try:
+        return str(boto3.client("sts").get_caller_identity()["Arn"])
+    except Exception as exc:  # noqa: BLE001 - diagnostics must not mask the real error
+        return f"unknown ({type(exc).__name__})"
 
 
 def check_configured(settings: DbSettings) -> None:
@@ -76,12 +88,26 @@ def connect(
         if user == DSQL_ADMIN_USER
         else client.generate_db_connect_auth_token
     )
-    return psycopg.connect(
-        host=host,
-        port=port,
-        dbname=dbname,
-        user=user,
-        password=make_token(host, region),
-        sslmode="require",
-        row_factory=dict_row,
-    )
+    try:
+        token = make_token(host, region)
+    except Exception as exc:
+        logger.warning("DSQL sign-in failed before connecting (role %s, region %s): %s", user, region, type(exc).__name__)
+        raise
+    try:
+        return psycopg.connect(
+            host=host,
+            port=port,
+            dbname=dbname,
+            user=user,
+            password=token,
+            sslmode="require",
+            row_factory=dict_row,
+        )
+    except psycopg.Error as exc:
+        # A rejected login usually means this AWS identity is not mapped to the role
+        # (`AWS IAM GRANT <role> TO '<arn>'`) or lacks dsql:DbConnect. Never log the token.
+        logger.warning(
+            "DSQL connect failed: host=%s db=%s role=%s region=%s aws_identity=%s: %s: %s",
+            host, dbname, user, region, _caller_identity(), type(exc).__name__, exc,
+        )
+        raise

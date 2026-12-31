@@ -47,10 +47,11 @@ MinScore = Annotated[int | None, Query(ge=0, le=100)]
 Show = Literal["all"] | None
 
 
-def _unavailable(exc: Exception) -> HTTPException:
+def _unavailable(exc: Exception, operation: str) -> HTTPException:
     # The detail goes to the private logs only (never the response). The
     # DSQL token is a connect password and is not part of driver errors.
-    logger.error("database request failed: %s: %s", type(exc).__name__, exc)
+    # exc_info adds the traceback, which shows whether connecting or the query failed.
+    logger.error("database request failed in %s: %s: %s", operation, type(exc).__name__, exc, exc_info=exc)
     return HTTPException(status_code=503, detail="Feed temporarily unavailable")
 
 
@@ -62,7 +63,7 @@ def _load(
     try:
         return repo.list_ranked(limit, min_score, include_skipped)
     except (psycopg.Error, ConfigError, OSError) as exc:
-        raise _unavailable(exc) from None
+        raise _unavailable(exc, "list_ranked") from None
 
 
 def render_text(stories: list[RankedStory]) -> str:
@@ -89,7 +90,7 @@ def ranked_page(
     try:
         ratings = repo.list_ratings()
     except (psycopg.Error, ConfigError, OSError) as exc:
-        raise _unavailable(exc) from None
+        raise _unavailable(exc, "list_ratings") from None
     return HTMLResponse(
         render_page(
             stories,
@@ -146,7 +147,7 @@ def rate_story(
     try:
         found = repo.rate(source, external_id, rating, reason)
     except (psycopg.Error, ConfigError, OSError) as exc:
-        raise _unavailable(exc) from None
+        raise _unavailable(exc, "rate") from None
     if not found:
         raise HTTPException(status_code=404, detail="Unknown story")
 

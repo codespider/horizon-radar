@@ -114,3 +114,28 @@ def test_check_configured_rejects_empty_settings(captured):
 def test_schema_follows_the_url_unless_overridden(url, expected):
     assert Settings(database_url=url).schema_name == expected
     assert Settings(database_url=url, db_schema="radar_test").schema_name == "radar_test"
+
+
+def test_failed_dsql_connect_logs_the_target_role_and_identity_but_never_the_token(monkeypatch, caplog):
+    def refuse(*args, **kwargs):
+        raise psycopg.OperationalError("access denied\nDETAIL:  Session Id: abc")
+
+    monkeypatch.setattr(psycopg, "connect", refuse)
+    monkeypatch.setattr(db, "_caller_identity", lambda: "arn:aws:iam::1:role/me")
+    s = Settings(database_url="postgresql://radar_dev:pw-123@abc.dsql.ap-south-1.on.aws/postgres")
+    with caplog.at_level("WARNING", logger="radar_db.db"), pytest.raises(psycopg.OperationalError):
+        db.connect(s, dsql_client=lambda r: FakeDsql())
+    text = caplog.text
+    assert "abc.dsql.ap-south-1.on.aws" in text and "role=radar_dev" in text and "arn:aws:iam::1:role/me" in text
+    assert "Session Id: abc" in text and "TOKEN" not in text and "pw-123" not in text
+
+
+def test_a_token_failure_is_logged_without_the_message_and_reraised(captured, caplog):
+    class Broken(FakeDsql):
+        def generate_db_connect_auth_token(self, endpoint, region):
+            raise RuntimeError("no credentials for secret-thing")
+
+    with caplog.at_level("WARNING", logger="radar_db.db"), pytest.raises(RuntimeError):
+        db.connect(Settings(database_url="postgresql://radar_dev@e.dsql.r.on.aws/postgres"), dsql_client=lambda r: Broken())
+    assert "RuntimeError" in caplog.text and "secret-thing" not in caplog.text
+    assert captured == {}

@@ -62,3 +62,23 @@ def test_startup_is_quiet_for_a_local_database(monkeypatch, caplog):
         pass
     assert "Aurora" not in caplog.text
 
+
+def test_database_failures_log_the_operation_and_a_traceback_but_answer_503(monkeypatch, caplog):
+    import psycopg
+    from fastapi.testclient import TestClient
+
+    class Down:
+        def list_ranked(self, *args, **kwargs):
+            raise psycopg.OperationalError("access denied\nDETAIL:  Session Id: abc")
+
+    monkeypatch.setattr(app_module, "get_settings", lambda: Settings(database_url="postgresql://x/y"))
+    app_module.app.dependency_overrides[app_module.get_repository] = lambda: Down()
+    try:
+        with caplog.at_level("ERROR", logger="api"), TestClient(app_module.app) as client:
+            resp = client.get("/feed")
+    finally:
+        app_module.app.dependency_overrides.clear()
+    assert resp.status_code == 503 and "Session Id" not in resp.text
+    record = caplog.records[-1]
+    assert "list_ranked" in record.getMessage() and "Session Id: abc" in record.getMessage()
+    assert record.exc_info is not None
