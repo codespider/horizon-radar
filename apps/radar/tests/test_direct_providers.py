@@ -95,4 +95,4 @@ def test_log_usage_reports_tokens_and_tolerates_missing_usage(caplog):
     with caplog.at_level("INFO", logger="radar.providers"):
         log_usage("openai", "m", {"usage": {"prompt_tokens": 10, "completion_tokens": 3}}, "prompt_tokens", "completion_tokens")
         log_usage("openai", "m", {}, "prompt_tokens", "completion_tokens")
-    assert [r.getMessage() for r in caplog.records] == ["openai:m tokens in=10 out=3"]
+    assert [r.getMessage() for r in caplog.records] == ["openai:m usage in=10 out=3"]

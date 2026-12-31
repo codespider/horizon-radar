@@ -51,4 +51,4 @@ def log_usage(provider: str, model_id: str, data: dict, input_key: str, output_k
     usage = data.get("usage")
     if not isinstance(usage, dict):
         return
-    logger.info("%s:%s tokens in=%s out=%s", provider, model_id, usage.get(input_key), usage.get(output_key))
+    logger.info("%s:%s usage in=%s out=%s", provider, model_id, usage.get(input_key), usage.get(output_key))
