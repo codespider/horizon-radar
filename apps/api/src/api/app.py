@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Annotated, Literal
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from api.page import CONTENT_SECURITY_POLICY, STATIC_DIR, render_page, story_anchor
 from api.repository import FeedRepository, PostgresFeedRepository, RankedStory
 from api.settings import get_settings
-from radar_db import RATINGS, REASONS, ConfigError, check_configured
+from radar_db import RATINGS, REASONS, ConfigError, check_configured, is_dsql_url
 
 logger = logging.getLogger("api")
 
@@ -25,7 +25,11 @@ MAX_FORM_BYTES = 4096
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     # Fail fast on a missing database config (cold start / server start), but do
     # not connect: DSQL tokens are short-lived, so each request connects itself.
-    check_configured(get_settings())
+    settings = get_settings()
+    check_configured(settings)
+    if settings.database_url and is_dsql_url(settings.database_url):
+        # Host only, never the URL. Visible when run locally so a production target is never a surprise.
+        logger.warning("Using Aurora DSQL at %s, schema %s", urlsplit(settings.database_url).hostname, settings.schema_name)
     yield
 
 

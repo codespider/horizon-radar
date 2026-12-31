@@ -55,6 +55,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "botocore", extra = ["crt"] },
     { name = "httpx" },
     { name = "pytest" },
     { name = "uvicorn" },
@@ -72,6 +73,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "botocore", extras = ["crt"], specifier = ">=1.35" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "uvicorn", specifier = ">=0.32" },

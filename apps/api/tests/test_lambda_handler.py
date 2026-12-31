@@ -41,3 +41,24 @@ def test_missing_database_config_fails_startup(monkeypatch):
     )
     with pytest.raises(Exception, match="DATABASE_URL"):
         handler(EVENT, None)
+
+
+def test_startup_names_a_dsql_target_without_leaking_the_url(monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    url = "postgresql://radar_dev:pw-123@e.dsql.ap-south-1.on.aws/postgres"
+    monkeypatch.setattr(app_module, "get_settings", lambda: Settings(database_url=url))
+    with caplog.at_level("WARNING", logger="api"), TestClient(app_module.app):
+        pass
+    assert "e.dsql.ap-south-1.on.aws" in caplog.text and "schema radar" in caplog.text
+    assert "pw-123" not in caplog.text
+
+
+def test_startup_is_quiet_for_a_local_database(monkeypatch, caplog):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(app_module, "get_settings", lambda: Settings(database_url="postgresql://radar:radar@127.0.0.1/radar"))
+    with caplog.at_level("WARNING", logger="api"), TestClient(app_module.app):
+        pass
+    assert "Aurora" not in caplog.text
+

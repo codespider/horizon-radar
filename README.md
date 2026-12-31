@@ -77,7 +77,7 @@ Each component owns its recipes and can be run from the repo root or from its ow
 | From the root | From the component directory | What |
 | --- | --- | --- |
 | `just db up\|down\|migrate\|status\|validate\|seed` | `cd libs/db && just migrate` | local Postgres and Flyway migrations |
-| `just api dev` | `cd apps/api && just dev` | API against local Postgres |
+| `just api dev` | `cd apps/api && just dev` | the API, against the database in `DATABASE_URL` |
 | `just radar run scan` | `cd apps/radar && just run scan` | the scanner CLI |
 | `just lambda build\|smoke\|deploy [api\|radar\|all]` | (root only) | Lambda packaging and deploys |
 | `just audit\|secrets\|sast\|zizmor\|security\|hooks` | (root only) | security scans |
@@ -98,7 +98,7 @@ Deploy settings (`.env.deploy`) are loaded only by the `lambda` commands. Every 
 just db up        # Postgres 16 on 127.0.0.1:5433; waits until ready; also creates the radar_test database
 just db migrate   # Flyway: apply the versioned migrations (a second run does nothing)
 just db seed      # dummy stories (re-runnable, explicit, local only)
-just api dev      # http://127.0.0.1:8000/ (page), /text and /feed
+just api dev      # http://127.0.0.1:8000/ (page), /text and /feed; uses DATABASE_URL from .env (the DSQL URL works too)
 just db down      # stop Postgres; the data volume is kept
 ```
 

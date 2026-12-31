@@ -9,6 +9,7 @@ export UV_CONFIG_FILE := "/dev/null"
 default:
     @{{just_executable()}} --justfile {{source_file()}} --list
 
-# Run the API against local Postgres with reload (http://127.0.0.1:8000)
+# Run the API with reload (http://127.0.0.1:8000) against the database named by DATABASE_URL (.env or the
+# environment): local Postgres or an Aurora DSQL URL, which uses your AWS credentials
 dev:
-    DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run uvicorn api.app:app --reload
+    uv run uvicorn api.app:app --reload
