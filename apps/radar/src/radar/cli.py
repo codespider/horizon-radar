@@ -35,6 +35,7 @@ def _open_store(settings: Settings) -> Store:
 
 @app.command()
 def scan() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
     try:
         check_scan_config(settings)

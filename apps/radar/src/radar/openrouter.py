@@ -1,7 +1,7 @@
 import httpx
 from pydantic import BaseModel
 
-from radar.providers import ProviderError
+from radar.providers import ProviderError, log_usage
 
 BASE_URL = "https://openrouter.ai/api/v1"
 
@@ -75,4 +75,5 @@ class OpenRouterClient:
             )
 
         data = resp.json()
+        log_usage(self.name, model_id, data, "prompt_tokens", "completion_tokens")
         return data["choices"][0]["message"]["content"]

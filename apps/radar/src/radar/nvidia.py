@@ -1,6 +1,6 @@
 import httpx
 
-from radar.providers import ProviderError
+from radar.providers import ProviderError, log_usage
 
 BASE_URL = "https://integrate.api.nvidia.com/v1"
 
@@ -45,4 +45,5 @@ class NvidiaClient:
             )
 
         data = resp.json()
+        log_usage(self.name, model_id, data, "prompt_tokens", "completion_tokens")
         return data["choices"][0]["message"]["content"]
