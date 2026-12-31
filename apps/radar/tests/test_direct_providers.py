@@ -29,7 +29,7 @@ def test_anthropic_messages_request():
         assert request.headers["x-api-key"] == "test-key"
         assert request.headers["anthropic-version"] == "2023-06-01"
         assert json.loads(request.content) == {
-            "model": "claude-haiku-4-5-20251001", "max_tokens": 512, "system": "Return JSON",
+            "model": "claude-haiku-5-5", "max_tokens": 512, "system": "Return JSON",
             "messages": [{"role": "user", "content": "Story"}],
         }
         return httpx.Response(200, json={"content": [
@@ -40,7 +40,7 @@ def test_anthropic_messages_request():
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         assert AnthropicClient(client, "test-key").chat_completion(
-            "claude-haiku-4-5-20251001", "Return JSON", "Story"
+            "claude-haiku-5-5", "Return JSON", "Story"
         ) == "{}"
 
 
@@ -73,3 +73,17 @@ def test_openai_rejects_unapproved_base_urls(url):
     with httpx.Client(transport=transport) as client, pytest.raises(ValueError, match="Expected an HTTPS base URL") as err:
         OpenAIClient(client, "test-key", url)
     assert "secret" not in str(err.value)
+
+
+@pytest.mark.parametrize("text", [
+    '```json\n{"score": 90}\n```',
+    '  ```\n{"score": 90}\n```\n',
+    '{"score": 90}',
+])
+def test_anthropic_strips_a_surrounding_code_fence(text):
+    def respond(request):
+        return httpx.Response(200, json={"content": [{"type": "text", "text": text}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        reply = AnthropicClient(client, "test-key").chat_completion("claude-haiku-5-5", "Return JSON", "Story")
+    assert reply.strip() == '{"score": 90}'

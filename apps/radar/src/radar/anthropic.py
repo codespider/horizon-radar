@@ -1,8 +1,13 @@
+import re
+
 import httpx
 
 from radar.providers import ProviderError, post_json, validate_api_url
 
 BASE_URL = "https://api.anthropic.com/v1"
+
+# Claude sometimes wraps its JSON answer in a ```json ... ``` block.
+_CODE_FENCE = re.compile(r"\A\s*```[\w-]*\s*\n(.*?)\n?\s*```\s*\Z", re.DOTALL)
 
 
 class AnthropicClient:
@@ -34,6 +39,8 @@ class AnthropicClient:
                 if isinstance(block, dict) and block.get("type") == "text"
                 and isinstance(block.get("text"), str)
             )
+            if fenced := _CODE_FENCE.match(text):
+                text = fenced.group(1)
             if text.strip():
                 return text
         raise ProviderError("No text in Anthropic response", retryable=True)

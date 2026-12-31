@@ -29,7 +29,7 @@ The Lambda invocation SHALL NOT write the markdown report and SHALL NOT require 
 - **THEN** the scan completes and nothing is written outside `/tmp`
 
 ### Requirement: Failures fail the invocation
-When the scan cannot run or fails systemically, the handler SHALL raise an error so the invocation is reported as failed. This covers: no database configured, database unreachable, a missing API key, a provider or source host outside the egress allowlist, and every provider failing on the first story that needs scoring. A single story that fails to score SHALL NOT fail the invocation.
+When the scan cannot run or fails systemically, the handler SHALL raise an error so the invocation is reported as failed. This covers no database configured, database unreachable, no usable key for a configured provider, a provider or source host outside the egress allowlist, and every provider failing on the first story that needs scoring. A single story that fails to score SHALL NOT fail the invocation.
 
 #### Scenario: Database not configured
 - **WHEN** neither a database URL nor a DSQL endpoint is configured
@@ -44,15 +44,15 @@ When the scan cannot run or fails systemically, the handler SHALL raise an error
 - **THEN** the invocation succeeds, nothing is stored for that story, and a later run retries it
 
 ### Requirement: Dry run validates configuration only
-When the event contains `"dry_run": true`, the handler SHALL check that a database is configured, settings and the prompt file load, and both API keys are present, then return a summary marked as a dry run. It SHALL NOT open a database connection, call a source or provider, or write anything.
+When the event contains `"dry_run": true`, the handler SHALL check that a database is configured, settings and the prompt file load, and at least one provider in the configured order has a nonblank API key. It SHALL return a dry-run summary without opening a database connection, calling a source or provider, or writing anything, unless the separate database-access check is requested.
 
 #### Scenario: Valid configuration
-- **WHEN** the handler receives `{"dry_run": true}` with complete configuration
-- **THEN** it returns a dry-run summary and makes no source or provider call and no database connection
+- **WHEN** the handler receives `{"dry_run": true}` with a configured database, prompt and only an OpenAI key, with OpenAI in the provider order
+- **THEN** it returns a dry-run summary without making a source, provider or database call
 
 #### Scenario: Missing key
-- **WHEN** the handler receives `{"dry_run": true}` and an API key is not set
-- **THEN** the invocation fails with an error that names the missing setting and does not print any key value
+- **WHEN** the handler receives `{"dry_run": true}` with no keys for providers in the order
+- **THEN** the invocation fails with a configuration error and does not print any key value
 
 ### Requirement: Dry run can verify database access
 With `"dry_run": true` and `"check_db": true`, the handler SHALL also connect to the database and verify, without changing data, that the role can read, insert into and update the stories table. Without `check_db`, a dry run SHALL NOT connect to the database. Neither form SHALL call a source or provider.
@@ -70,23 +70,27 @@ With `"dry_run": true` and `"check_db": true`, the handler SHALL also connect to
 - **THEN** the invocation fails with a message that contains no host, user, password or token
 
 ### Requirement: API keys can come from SSM Parameter Store
-When `RADAR_SSM_PREFIX` is set, the handler SHALL read each API key that is not already set as an environment variable from the SecureString parameters `<prefix>/openrouter-api-key` and `<prefix>/nvidia-api-key` (decrypted) at the start of the invocation, in one request, before any source, provider or database call. An environment variable SHALL take precedence over its parameter. When the prefix is not set, no SSM call SHALL be made.
+When `RADAR_SSM_PREFIX` is set, the handler SHALL request provider keys not already set as nonblank environment variables from SecureStrings `<prefix>/openrouter-api-key`, `<prefix>/nvidia-api-key`, `<prefix>/openai-api-key`, and `<prefix>/anthropic-api-key`. It SHALL decrypt requested values in one request before any source, provider or database call. Nonblank environment variables SHALL take precedence. Missing parameters SHALL be optional. No SSM request SHALL be made without a prefix.
 
 #### Scenario: Keys fetched from SSM
-- **WHEN** `RADAR_SSM_PREFIX` is set and neither key is an environment variable
-- **THEN** both parameters are read with decryption and used as the API keys
+- **WHEN** `RADAR_SSM_PREFIX` is set and none of the keys is an environment variable
+- **THEN** all four parameter names are requested with decryption and the returned keys are used
 
 #### Scenario: Environment variable wins
-- **WHEN** `OPENROUTER_API_KEY` is set and `RADAR_SSM_PREFIX` is set
-- **THEN** only the NVIDIA parameter is requested
+- **WHEN** `OPENAI_API_KEY` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
+- **THEN** the OpenAI parameter is not requested
 
 #### Scenario: No prefix, no SSM
 - **WHEN** `RADAR_SSM_PREFIX` is not set
 - **THEN** no SSM request is made
 
+#### Scenario: Individual parameter missing
+- **WHEN** a parameter does not exist but another configured provider has a key
+- **THEN** the missing parameter does not block the invocation
+
 #### Scenario: Parameter missing or unreadable
-- **WHEN** a parameter does not exist or access is denied
-- **THEN** the invocation fails with an error naming the parameter or the error code, containing no key value, before any source, provider or database call
+- **WHEN** the SSM request is denied
+- **THEN** the invocation fails with the error code and no key value before any source, provider or database call
 
 ### Requirement: Secrets are never logged or returned
 The handler SHALL NOT include API keys, database credentials or IAM tokens in logs, error messages or the returned summary.
@@ -105,3 +109,22 @@ Radar settings SHALL load when the package is installed outside the monorepo lay
 #### Scenario: Override
 - **WHEN** the config directory environment variable is set
 - **THEN** settings and prompt are read from that directory
+
+### Requirement: Database URL can come from SSM Parameter Store
+When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/DATABASE_URL` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank database URL SHALL leave DSQL available as the fallback.
+
+#### Scenario: Database URL fetched from SSM
+- **WHEN** `DATABASE_URL` is unset or blank and `RADAR_SSM_PREFIX` is set
+- **THEN** `<prefix>/DATABASE_URL` is requested in the same decrypted call as any provider keys that need fetching, and its nonblank value configures the database URL
+
+#### Scenario: Database URL environment variable wins
+- **WHEN** `DATABASE_URL` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
+- **THEN** `<prefix>/DATABASE_URL` is not requested and the environment value configures the database URL
+
+#### Scenario: Blank database URL falls back to DSQL
+- **WHEN** the database URL is missing or blank from both the environment and SSM, and `DSQL_ENDPOINT` is configured
+- **THEN** the handler continues using DSQL
+
+#### Scenario: No database URL or DSQL endpoint
+- **WHEN** no nonblank database URL is configured through the environment or SSM and `DSQL_ENDPOINT` is unset
+- **THEN** the invocation fails with a database configuration error before any source or provider call

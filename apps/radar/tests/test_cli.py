@@ -70,7 +70,7 @@ def test_scan_retries_openai_and_falls_back_to_claude(direct_settings):
     result = runner.invoke(app, ["scan"])
 
     assert result.exit_code == 0, result.exception
-    assert "Models used: anthropic:claude-haiku-4-5-20251001" in result.output
+    assert "Models used: anthropic:claude-haiku-5-5" in result.output
     assert openai.call_count == 2 and claude.call_count == 1
 
 

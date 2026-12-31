@@ -129,7 +129,7 @@ Created by hand, once (no IaC):
 | --- | --- |
 | Runtime / architecture | `python3.14` / `arm64` (same `LAMBDA_PYTHON` / `LAMBDA_PLATFORM` build variables as the API) |
 | Handler | `radar.lambda_handler.handler` |
-| Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 30 s per call; a timeout is harmless, reruns skip stored stories) |
+| Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 60 s per call; a timeout is harmless, reruns skip stored stories) |
 | Networking | no VPC (needs the public internet for Hacker News, the configured providers and the DSQL endpoint) |
 | Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_ingestion`, `DB_SCHEMA=radar`, `RADAR_SSM_PREFIX=/codespider/radar/ingestion` (see below) |
 | Role permission | `dsql:DbConnect` on the cluster ARN, `ssm:GetParameters` on the parameter names below (plus `kms:Decrypt` only if they use a customer-managed key), and basic CloudWatch Logs. The DB role `radar_ingestion` needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `apps/api/sql/role.sql`) |
