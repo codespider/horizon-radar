@@ -17,10 +17,11 @@ user = "radar"
 password = "radar"
 schemas = ["public"]
 
-# Aurora DSQL (database postgres, schema radar). The cluster endpoint comes from DSQL_ENDPOINT and
-# the password from FLYWAY_PASSWORD, a short-lived IAM token that `just db` puts in the Flyway
+# Aurora DSQL (database postgres, schema radar), as the radar_dev role that owns the tables (a non-admin
+# role: its token comes from `aws dsql generate-db-connect-auth-token`). The cluster, database and role come from DATABASE_URL (parsed by `just db`;
+# DSQL_HOST/PORT/DATABASE/DB_USER) and the password from FLYWAY_PASSWORD, a short-lived IAM token that `just db` puts in the Flyway
 # process environment only. Nothing secret is stored here. TLS with certificate and hostname checks.
 [environments.production]
-url = "jdbc:postgresql://${env.DSQL_ENDPOINT}:5432/postgres?sslmode=verify-full"
-user = "admin"
+url = "jdbc:postgresql://${env.DSQL_HOST}:${env.DSQL_PORT}/${env.DSQL_DATABASE}?sslmode=verify-full"
+user = "${env.DSQL_DB_USER}"
 schemas = ["radar"]

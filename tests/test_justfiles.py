@@ -22,8 +22,9 @@ pytestmark = pytest.mark.skipif(not JUST, reason="just not installed (set JUST)"
 STUB = r"""#!/usr/bin/env bash
 name="$(basename "$0")"
 {
-  printf '%s|cwd=%s|uvcfg=%s|api_fn=%s|flywaypw=%s|args=%s\n' "$name" "$PWD" "${UV_CONFIG_FILE-unset}" \
-    "${API_LAMBDA_FUNCTION_NAME-unset}" "$([[ -n "${FLYWAY_PASSWORD-}" ]] && echo set || echo unset)" "$*"
+  printf '%s|cwd=%s|uvcfg=%s|api_fn=%s|flywaypw=%s|dsql=%s|args=%s\n' "$name" "$PWD" "${UV_CONFIG_FILE-unset}" \
+    "${API_LAMBDA_FUNCTION_NAME-unset}" "$([[ -n "${FLYWAY_PASSWORD-}" ]] && echo set || echo unset)" \
+    "${DSQL_HOST-}/${DSQL_PORT-}/${DSQL_DATABASE-}/${DSQL_DB_USER-}" "$*"
 } >> "$STUB_LOG"
 case "$name" in
   aws) case "$*" in *generate-db-connect*) echo "TOKEN-SECRET-123" ;; esac ;;
@@ -197,23 +198,53 @@ def test_unsupported_environment_fails_before_any_call(repo):
 
 def test_local_default_never_touches_production_or_aws(repo):
     for args in (["db", "migrate"], ["db", "status"], ["db", "validate"], ["db-schema"], ["db", "up"]):
-        assert run(repo, *args, env={"DSQL_ENDPOINT": "x.dsql.eu-west-1.on.aws", "AWS_REGION": "eu-west-1"}).returncode == 0
+        assert run(repo, *args, env={"DATABASE_URL": "postgresql://radar_dev@x.dsql.eu-west-1.on.aws/postgres", "AWS_REGION": "eu-west-1"}).returncode == 0
     assert "aws" not in names(repo)
     flyway = [c for c in calls(repo) if c[0] == "flyway"]
     assert flyway and all("-environment=local" in _args(c) and c[4] == "flywaypw=unset" for c in flyway)
 
 
-def test_production_needs_its_endpoint_and_keeps_the_token_out_of_sight(repo):
+def _prod(repo, url, **extra):
+    env = {"DATABASE_URL": url, "AWS_REGION": "eu-west-1", **extra}
+    return run(repo, "db", "status", "production", env=env)
+
+
+def test_production_reads_cluster_and_role_from_database_url_and_keeps_the_token_out_of_sight(repo):
     result = run(repo, "db", "migrate", "production")
-    assert result.returncode != 0 and "DSQL_ENDPOINT" in result.stderr
+    assert result.returncode != 0 and "DATABASE_URL" in result.stderr
     assert "aws" not in names(repo) and "flyway" not in names(repo)
-    result = run(repo, "db", "migrate", "production",
-                 env={"DSQL_ENDPOINT": "abc.dsql.eu-west-1.on.aws", "AWS_REGION": "eu-west-1", "FLYWAY_PASSWORD": "mine"})
+    result = _prod(repo, "postgresql://radar_dev:urlpw-123@abc.dsql.eu-west-1.on.aws/postgres", FLYWAY_PASSWORD="mine")
     assert result.returncode == 0, result.stderr
     flyway = [c for c in calls(repo) if c[0] == "flyway"]
     assert len(flyway) == 1 and "-environment=production" in _args(flyway[0]) and flyway[0][4] == "flywaypw=set"
+    assert flyway[0][5] == "dsql=abc.dsql.eu-west-1.on.aws/5432/postgres/radar_dev"
+    # radar_dev owns the tables: the plain connect token, never the admin one.
+    aws = [_args(c) for c in calls(repo) if c[0] == "aws"]
+    assert aws == ["dsql generate-db-connect-auth-token --hostname abc.dsql.eu-west-1.on.aws --region eu-west-1"]
     everything = repo.log.read_text() + result.stdout + result.stderr
-    assert "TOKEN-SECRET-123" not in everything
+    assert "TOKEN-SECRET-123" not in everything and "urlpw-123" not in everything
+
+
+def test_production_takes_the_region_from_the_cluster_host_and_admin_role_uses_the_admin_token(repo):
+    result = run(repo, "db", "status", "production",
+                 env={"DATABASE_URL": "postgresql://admin@abc.dsql.us-east-2.on.aws/postgres"})
+    assert result.returncode == 0, result.stderr
+    aws = [_args(c) for c in calls(repo) if c[0] == "aws"]
+    assert aws == ["dsql generate-db-connect-admin-auth-token --hostname abc.dsql.us-east-2.on.aws --region us-east-2"]
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://radar:radar@127.0.0.1:5433/radar",
+    "postgresql://radar_dev@localhost/postgres",
+    "postgresql://radar_dev@db.example.com/postgres",
+    "postgresql://abc.dsql.eu-west-1.on.aws/postgres",
+    "mysql://radar_dev@abc.dsql.eu-west-1.on.aws/postgres",
+])
+def test_production_refuses_a_database_url_that_is_not_a_dsql_cluster_with_a_role(repo, url):
+    result = _prod(repo, url)
+    assert result.returncode != 0
+    assert "aws" not in names(repo) and "flyway" not in names(repo)
+    assert "radar:radar" not in result.stdout + result.stderr
 
 
 def test_legacy_names_forward_to_the_same_recipes(repo):

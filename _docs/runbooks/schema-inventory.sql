@@ -23,7 +23,7 @@ WHERE schemaname = :'schema' AND tablename IN ('ranked_stories', 'story_ratings'
 ORDER BY tablename, indexname;
 \echo '== tables in the schema (expected: ranked_stories, story_ratings, and flyway_schema_history only after adoption)'
 SELECT tablename FROM pg_tables WHERE schemaname = :'schema' ORDER BY tablename;
-\echo '== owners (compare by hand: local owner is radar, production is admin)'
+\echo '== owners (compare by hand: local owner is radar, production is radar_dev)'
 SELECT tablename || ' owner=' || tableowner FROM pg_tables WHERE schemaname = :'schema' ORDER BY tablename;
 \echo '== grants (compare by hand with apps/api/sql/role.sql)'
 SELECT table_name || ' ' || grantee || ' ' || privilege_type

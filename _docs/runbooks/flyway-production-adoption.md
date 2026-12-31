@@ -33,8 +33,8 @@ baseline.
 1. **Local, no approval needed (done):** the expected schema is what V001-V003 produce on local
    Postgres. Build the reference inventory: `psql -X -v schema=public -f _docs/runbooks/schema-inventory.sql
    postgresql://radar:radar@127.0.0.1:5433/<scratch database made from V001-V003>`.
-2. **Read-only inventory of production** (approval): same file, `-v schema=radar`, connected as `admin`
-   with a short-lived token (`PGPASSWORD="$(aws dsql generate-db-connect-admin-auth-token ...)"`,
+2. **Read-only inventory of production** (approval): same file, `-v schema=radar`, connected as `radar_dev` (the owner; USAGE and CREATE on `radar`)
+   with a short-lived token (`PGPASSWORD="$(aws dsql generate-db-connect-auth-token ...)"`,
    `sslmode=verify-full`). Do not paste the token anywhere. Compare the sections up to and including
    "tables in the schema" with the reference (`diff`): columns, types, nullability, defaults, primary
    keys, checks, indexes. Compare owners and grants by hand with `apps/api/sql/role.sql`
