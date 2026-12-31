@@ -60,7 +60,6 @@ def _settings_kwargs(
         "nvidia_api_key": "test-nvidia-key",
         "output_dir": tmp_path / "output",
         "database_url": None,
-        "dsql_endpoint": None,
         "prompt_path": prompt_path,
         "radar": {"score_threshold": score_threshold, "story_limit": story_limit},
         "sources": {"hackernews": {"enabled": True, "backend": hn_backend, "base_url": ALGOLIA_BASE_URL}},

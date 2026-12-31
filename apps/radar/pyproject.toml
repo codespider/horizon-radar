@@ -25,6 +25,8 @@ radar = "radar.cli:app"
 dev = [
     "pytest>=8.3",
     "respx>=0.21",
+    # Local runs only (not shipped to Lambda: the export uses --no-dev). Needed when AWS credentials come from `aws login`.
+    "botocore[crt]>=1.35",
 ]
 
 [build-system]

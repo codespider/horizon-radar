@@ -19,3 +19,15 @@ def pytest_runtest_makereport(item, call):
     ):
         report.outcome = "failed"
         report.longrepr = "Postgres test skipped, but REQUIRE_DB_TESTS is set: TEST_DATABASE_URL is missing"
+
+
+@pytest.fixture
+def fresh_schema():
+    """Rebuild the application tables from the Flyway migrations in the designated local test
+    database (TEST_DATABASE_URL), after pgtestdb's safety checks. Returns the URL."""
+    import pgtestdb
+
+    try:
+        return pgtestdb.reset_schema(os.environ.get("TEST_DATABASE_URL"))
+    except pgtestdb.UnsafeTestDatabase as exc:
+        pytest.fail(f"Refusing to reset the test database: {exc}", pytrace=False)

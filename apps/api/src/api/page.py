@@ -14,13 +14,15 @@ from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader
 
-from api.repository import RankedStory
+from api.repository import RankedStory, Rating
+from radar_db import REASONS
 
 HN_ITEM_URL = "https://news.ycombinator.com/item?id="
 
-# No scripts, fonts, images or other hosts; the stylesheets are served from this origin.
+# No fonts, images or other hosts, and no inline script. Stylesheets and the rating script
+# are served from this origin, and ratings are sent only to it.
 CONTENT_SECURITY_POLICY = (
-    "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'self'"
 )
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -63,6 +65,10 @@ def badge_class(score: int) -> str:
     return "lo"
 
 
+def story_anchor(source: str, external_id: str) -> str:
+    return f"story-{source}-{external_id}"
+
+
 def age(scored_at: datetime, now: datetime) -> str:
     seconds = int((now - scored_at).total_seconds())
     if seconds < 60:
@@ -87,7 +93,16 @@ _env.filters.update(
     badge_class=badge_class,
     age=age,
 )
+_env.globals.update(story_anchor=story_anchor, reasons=REASONS)
 
 
-def render_page(stories: list[RankedStory], now: datetime) -> str:
-    return _env.get_template("feed.html").render(stories=stories, now=now)
+def render_page(
+    stories: list[RankedStory],
+    now: datetime,
+    ratings: dict[tuple[str, str], Rating] | None = None,
+    query: str = "",
+    show_all: bool = False,
+) -> str:
+    return _env.get_template("feed.html").render(
+        stories=stories, now=now, ratings=ratings or {}, query=query, show_all=show_all
+    )

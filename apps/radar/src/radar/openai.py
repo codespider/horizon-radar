@@ -1,6 +1,6 @@
 import httpx
 
-from radar.providers import ProviderError, post_json, validate_api_url
+from radar.providers import ProviderError, log_usage, post_json, validate_api_url
 
 BASE_URL = "https://api.openai.com/v1"
 
@@ -28,6 +28,7 @@ class OpenAIClient:
                 "response_format": {"type": "json_object"},
             },
         )
+        log_usage(self.name, model_id, data, "prompt_tokens", "completion_tokens")
         try:
             content = data["choices"][0]["message"]["content"]
             if isinstance(content, str) and content.strip():

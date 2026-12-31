@@ -1,7 +1,10 @@
+import logging
 from typing import Protocol
 from urllib.parse import urlsplit
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderError(RuntimeError):
@@ -41,3 +44,11 @@ def post_json(client: httpx.Client, url: str, headers: dict, payload: dict) -> d
     if not isinstance(data, dict):
         raise ProviderError("Invalid JSON response from provider", retryable=True)
     return data
+
+
+def log_usage(provider: str, model_id: str, data: dict, input_key: str, output_key: str) -> None:
+    """Log the token counts a provider reported for one call (tokens only; no prices)."""
+    usage = data.get("usage")
+    if not isinstance(usage, dict):
+        return
+    logger.info("%s:%s usage in=%s out=%s", provider, model_id, usage.get(input_key), usage.get(output_key))

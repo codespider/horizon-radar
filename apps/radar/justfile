@@ -1,0 +1,17 @@
+# Radar scanner. `just radar scan` from the repo root, or `just scan` from this directory (`run` forwards any CLI command).
+
+set working-directory := "../.."
+
+# Components do not inherit the root's exports when run on their own.
+export UV_CONFIG_FILE := "/dev/null"
+
+# List the commands. Bare `just` never scans or calls a model.
+default:
+    @{{just_executable()}} --justfile {{source_file()}} --list
+
+# Run the radar CLI, e.g. `run scan`, `run feed --threshold 50` or `run list-free-models`
+run *ARGS:
+    uv run --package radar radar {{ARGS}}
+
+# Scan sources and score new stories (same as `run scan`). Writes to the database named by DATABASE_URL
+scan: (run "scan")

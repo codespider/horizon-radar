@@ -1,4 +1,5 @@
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 import psycopg
@@ -9,7 +10,7 @@ from radar.providers import validate_api_url
 from radar.scan import ScanError, check_scan_config, run_scan
 from radar.settings import Settings, get_settings
 from radar.store import Store
-from radar_db import ConfigError
+from radar_db import ConfigError, is_dsql_url
 
 app = typer.Typer()
 
@@ -27,15 +28,24 @@ def _open_store(settings: Settings) -> Store:
     except psycopg.Error as exc:
         typer.secho(
             f"Cannot connect to the database ({type(exc).__name__}). "
-            "Check DATABASE_URL or DSQL_ENDPOINT and that the database is running.",
+            "Check DATABASE_URL and that the database is running.",
             fg=typer.colors.RED,
         )
         raise typer.Exit(1)
 
 
+def _announce_target(settings: Settings) -> None:
+    """Say where a DSQL URL will write, so a production scan is never a surprise (host only)."""
+    if settings.database_url and is_dsql_url(settings.database_url):
+        host = urlsplit(settings.database_url).hostname
+        typer.secho(f"PRODUCTION: scanning into Aurora DSQL at {host}, schema {settings.schema_name}", fg=typer.colors.YELLOW)
+
+
 @app.command()
 def scan() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = get_settings()
+    _announce_target(settings)
     try:
         check_scan_config(settings)
         store = _open_store(settings)

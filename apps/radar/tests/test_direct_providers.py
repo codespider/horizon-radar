@@ -87,3 +87,12 @@ def test_anthropic_strips_a_surrounding_code_fence(text):
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
         reply = AnthropicClient(client, "test-key").chat_completion("claude-haiku-5-5", "Return JSON", "Story")
     assert reply.strip() == '{"score": 90}'
+
+
+def test_log_usage_reports_tokens_and_tolerates_missing_usage(caplog):
+    from radar.providers import log_usage
+
+    with caplog.at_level("INFO", logger="radar.providers"):
+        log_usage("openai", "m", {"usage": {"prompt_tokens": 10, "completion_tokens": 3}}, "prompt_tokens", "completion_tokens")
+        log_usage("openai", "m", {}, "prompt_tokens", "completion_tokens")
+    assert [r.getMessage() for r in caplog.records] == ["openai:m usage in=10 out=3"]

@@ -150,6 +150,10 @@ Capture it:
   login may be the natural place); with several users, votes become
   per-user.
 
+## Eventually
+
+- Eventually, we can create a separate CloudFront behavior for /static/* with caching enabled.
+
 ## Open questions
 
 - Exact source list for phase 1.

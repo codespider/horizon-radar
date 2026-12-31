@@ -7,14 +7,14 @@ TBD - created by archiving change standardise-ci-quality-gate. Update Purpose af
 ## Requirements
 
 ### Requirement: Aggregate CI result
-The `ci` workflow SHALL provide a job named `CI result` that depends on every mandatory job: lock, audit, pytest; lambda smoke (arm64); radar lambda smoke (arm64); gitleaks; ruff and semgrep; zizmor. It SHALL run even when they did not succeed and succeed only when all of them succeeded. It SHALL fail on any other result, including a missing or empty one, and SHALL name every unsuccessful job.
+The `ci` workflow SHALL provide a job named `CI result` that depends on every mandatory job: lock, audit, pytest; lambda smoke (arm64); radar lambda smoke (arm64); secrets (gitleaks); ruff; sast (semgrep); zizmor. It SHALL run even when they did not succeed and succeed only when all of them succeeded. It SHALL fail on any other result, including a missing or empty one, and SHALL name every unsuccessful job.
 
 #### Scenario: All mandatory jobs pass
-- **WHEN** all six mandatory jobs succeed
+- **WHEN** all seven mandatory jobs succeed
 - **THEN** `CI result` succeeds
 
 #### Scenario: A security check fails
-- **WHEN** gitleaks, ruff and semgrep, or zizmor fails
+- **WHEN** secrets, ruff, sast or zizmor fails
 - **THEN** `CI result` fails and names that job
 
 #### Scenario: A Lambda smoke test fails or is cancelled
@@ -26,14 +26,14 @@ The `ci` workflow SHALL provide a job named `CI result` that depends on every ma
 - **THEN** `CI result` fails
 
 ### Requirement: Self-contained aggregate check
-`CI result` SHALL need no checkout, dependency installation, third-party action, secret or token permission, and SHALL time out within five minutes. It SHALL fail when the jobs it depends on differ from its named mandatory jobs.
+`CI result` SHALL need no checkout, dependency installation, secret or token permission, SHALL use only the `ci-result` composite action of `codespider/.github` (referenced by full commit SHA) as its single step, and SHALL time out within five minutes. It SHALL fail when the jobs it depends on differ from its named mandatory jobs.
 
 #### Scenario: Mandatory list drifts
 - **WHEN** a job is added to the aggregate's dependencies but not to its named list, or the reverse
 - **THEN** `CI result` fails and reports both lists
 
 ### Requirement: Bounded job execution
-Every job in the `ci` workflow SHALL declare an explicit timeout: 15 minutes for lock, audit, pytest, both Lambda smoke jobs and ruff and semgrep; 10 minutes for gitleaks and zizmor; 5 minutes for `CI result`. A job that exceeds its timeout SHALL fail `CI result`.
+Every job in the `ci` workflow SHALL declare an explicit timeout: 15 minutes for lock, audit, pytest and both Lambda smoke jobs; 10 minutes for secrets, ruff and sast (the shared workflows' own limits); 5 minutes for zizmor; and 5 minutes for `CI result`. A job that exceeds its timeout SHALL fail `CI result`.
 
 #### Scenario: Hung job
 - **WHEN** a mandatory job exceeds its timeout

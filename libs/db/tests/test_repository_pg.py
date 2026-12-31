@@ -1,5 +1,6 @@
 """Integration tests against a real Postgres. Skipped unless TEST_DATABASE_URL is set,
-e.g. TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar (after `just db-up`)."""
+e.g. TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar_test (after `just db up`).
+The URL must name the local, disposable `radar_test` database; the fixtures refuse anything else."""
 
 import os
 from datetime import UTC, datetime, timedelta
@@ -10,10 +11,9 @@ import psycopg.conninfo
 import psycopg.errors
 import pytest
 
-from radar_db import DbSettings, RankedStory, StoryRepository
+from radar_db import DbSettings, RankedStory, Rating, StoryRepository
 
 URL = os.environ.get("TEST_DATABASE_URL")
-SQL = Path(__file__).parents[1] / "sql"
 API_SQL = Path(__file__).parents[3] / "apps" / "api" / "sql"
 
 pytestmark = pytest.mark.skipif(not URL, reason="TEST_DATABASE_URL not set")
@@ -33,10 +33,7 @@ def story(external_id="1", score=90, source="hackernews", minutes=0, **kw) -> Ra
 
 
 @pytest.fixture
-def repo():
-    with psycopg.connect(URL, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS ranked_stories")
-        conn.execute((SQL / "schema.sql").read_text())
+def repo(fresh_schema):
     r = StoryRepository.open(DbSettings(database_url=URL))
     yield r
     r.close()
@@ -124,10 +121,9 @@ def test_reads_from_configured_schema(repo):
         assert [s.score for s in other.list_ranked()] == [94]
 
 
-def test_schema_and_seed_are_rerunnable(repo):
+def test_seed_is_rerunnable(repo):
     with psycopg.connect(URL, autocommit=True) as conn:
         for _ in range(2):
-            conn.execute((SQL / "schema.sql").read_text())
             conn.execute((API_SQL / "seed.sql").read_text())
     assert len(repo.list_ranked()) == 7
 
@@ -167,3 +163,60 @@ def test_check_access_fails_for_a_read_only_role(repo, roles):
         assert reader.list_ranked() == []  # reading works
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             reader.check_access()
+
+
+def test_rating_is_stored_with_the_story_values_and_replaced(repo):
+    repo.save(story("1", score=85, prompt_version="abc"))
+    assert repo.rate("hackernews", "1", "okay", "thin content")
+    assert repo.rate("hackernews", "1", "bullseye", None)
+    assert repo.list_ratings() == {("hackernews", "1"): Rating(rating="bullseye")}
+    with psycopg.connect(URL) as conn:
+        rows = conn.execute("SELECT score_at_rating, model, prompt_version FROM story_ratings").fetchall()
+    assert rows == [(85, "m", "abc")]
+
+
+def test_rating_an_unknown_story_writes_nothing(repo):
+    assert not repo.rate("hackernews", "nope", "skip", None)
+    assert repo.list_ratings() == {}
+
+
+def test_skipped_stories_are_left_out_before_the_limit(repo):
+    for i, score in enumerate([90, 80, 70]):
+        repo.save(story(str(i), score=score))
+    repo.rate("hackernews", "0", "skip", None)
+    repo.rate("hackernews", "1", "okay", None)
+    assert [s.score for s in repo.list_ranked(limit=2, min_score=50, include_skipped=False)] == [80, 70]
+    assert [s.score for s in repo.list_ranked(limit=2)] == [90, 80]
+
+
+def test_scanner_writes_leave_ratings_alone(repo):
+    repo.save(story("1", score=60))
+    repo.rate("hackernews", "1", "okay", None)
+    repo.refresh("hackernews", "1", "New", None, 1, 1)
+    repo.save(story("1", score=10))
+    assert repo.list_ratings() == {("hackernews", "1"): Rating(rating="okay")}
+
+
+def test_api_grants_allow_rating_but_not_changing_stories(repo):
+    repo.save(story("1"))
+    grants = (API_SQL / "role.sql").read_text().replace("radar.", "public.")
+    with psycopg.connect(URL, autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM pg_roles WHERE rolname = 'radar_app'").fetchone():
+            conn.execute("DROP OWNED BY radar_app")
+            conn.execute("DROP ROLE radar_app")
+        conn.execute("CREATE ROLE radar_app LOGIN PASSWORD 'pw'")
+        for statement in grants.split(";"):
+            lines = [x for x in statement.splitlines() if x.strip() and not x.startswith("--")]
+            sql_text = " ".join(lines)
+            if sql_text.endswith("TO radar_app") and "ON public." in sql_text:
+                conn.execute(sql_text)
+    try:
+        with StoryRepository.open(DbSettings(database_url=_role_url("radar_app"))) as app:
+            assert app.rate("hackernews", "1", "okay", None)
+            assert app.rate("hackernews", "1", "skip", None)
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                app.refresh("hackernews", "1", "x", None, None, None)
+    finally:
+        with psycopg.connect(URL, autocommit=True) as conn:
+            conn.execute("DROP OWNED BY radar_app")
+            conn.execute("DROP ROLE radar_app")

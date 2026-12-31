@@ -146,12 +146,8 @@ def test_no_eligible_api_key_names_the_setting_and_leaks_no_value(tmp_path, monk
 
 @respx.mock
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
-def test_handler_against_postgres(tmp_path, monkeypatch):
-    url = os.environ["TEST_DATABASE_URL"]
-    schema = Path(__file__).parents[3] / "libs" / "db" / "sql" / "schema.sql"
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS ranked_stories")
-        conn.execute(schema.read_text())
+def test_handler_against_postgres(tmp_path, monkeypatch, fresh_schema):
+    url = fresh_schema
     s = _settings(tmp_path)
     s.database_url = url
     monkeypatch.setattr(lh, "get_settings", lambda **kw: s)
@@ -206,7 +202,6 @@ def ssm(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("DSQL_ENDPOINT", raising=False)
     monkeypatch.setenv("RADAR_SSM_PREFIX", PREFIX)
     kwargs = _settings_kwargs(tmp_path)
     del kwargs["openrouter_api_key"], kwargs["nvidia_api_key"]
@@ -261,19 +256,7 @@ def test_blank_database_url_env_falls_back_to_ssm(ssm, monkeypatch):
 
 
 @pytest.mark.parametrize("database_value", [None, "   "])
-def test_missing_or_blank_database_url_uses_dsql_when_configured(ssm, monkeypatch, database_value):
-    ssm.settings_kwargs.pop("database_url")
-    ssm.settings_kwargs.pop("dsql_endpoint")
-    ssm.values = {OR_PARAM: "or-ssm-secret"}
-    if database_value is not None:
-        ssm.values[DB_PARAM] = database_value
-    monkeypatch.setenv("DSQL_ENDPOINT", "cluster.dsql.us-east-1.on.aws")
-
-    assert lh.handler({"dry_run": True}, None) == {"dry_run": True, "ok": True}
-
-
-@pytest.mark.parametrize("database_value", [None, "   "])
-def test_missing_or_blank_database_url_without_dsql_fails(ssm, database_value):
+def test_missing_or_blank_database_url_fails(ssm, database_value):
     ssm.settings_kwargs.pop("database_url")
     ssm.values = {OR_PARAM: "or-ssm-secret"}
     if database_value is not None:

@@ -4,6 +4,7 @@ import httpx
 import psycopg
 import pytest
 import respx
+import typer
 from fakes import FakeStoryRepository
 from helpers import (
     ALGOLIA_URL,
@@ -436,15 +437,8 @@ def test_unreachable_database_fails_without_leaking_details(tmp_path, monkeypatc
 
 @respx.mock
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
-def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch):
-    from pathlib import Path
-
-    import psycopg
-
-    url = os.environ["TEST_DATABASE_URL"]
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS ranked_stories")
-        conn.execute((Path(__file__).parents[3] / "libs/db/sql/schema.sql").read_text())
+def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch, fresh_schema):
+    url = fresh_schema
     monkeypatch.undo()  # use the real Store.open
     settings = _settings(tmp_path)
     settings.database_url = url
@@ -466,3 +460,21 @@ def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch):
 
     with psycopg.connect(url) as conn:
         assert conn.execute("SELECT count(*) FROM ranked_stories").fetchone()[0] == 2
+
+
+def test_a_dsql_url_announces_the_production_target_without_leaking_credentials(direct_settings, monkeypatch):
+    direct_settings.database_url = "postgresql://radar_dev:pw-123@abc.dsql.ap-south-1.on.aws/postgres"
+    monkeypatch.setattr(cli_module, "_open_store", lambda settings: (_ for _ in ()).throw(typer.Exit(1)))
+    result = runner.invoke(app, ["scan"])
+    assert result.exit_code == 1
+    assert "PRODUCTION" in result.output and "abc.dsql.ap-south-1.on.aws" in result.output
+    assert "schema radar" in result.output and "pw-123" not in result.output
+
+
+@respx.mock
+def test_a_local_url_is_not_announced_as_production(direct_settings):
+    direct_settings.database_url = "postgresql://radar:radar@127.0.0.1:5433/radar"
+    respx.get(ALGOLIA_URL).respond(json={"hits": []})
+    result = runner.invoke(app, ["scan"])
+    assert result.exit_code == 0, result.exception
+    assert "PRODUCTION" not in result.output

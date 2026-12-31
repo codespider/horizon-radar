@@ -111,7 +111,7 @@ Radar settings SHALL load when the package is installed outside the monorepo lay
 - **THEN** settings and prompt are read from that directory
 
 ### Requirement: Database URL can come from SSM Parameter Store
-When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/DATABASE_URL` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank database URL SHALL leave DSQL available as the fallback.
+When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/DATABASE_URL` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank parameter SHALL leave the database unconfigured; the database URL is the only database setting, and a DSQL cluster URL selects IAM-token authentication.
 
 #### Scenario: Database URL fetched from SSM
 - **WHEN** `DATABASE_URL` is unset or blank and `RADAR_SSM_PREFIX` is set
@@ -121,10 +121,10 @@ When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler
 - **WHEN** `DATABASE_URL` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
 - **THEN** `<prefix>/DATABASE_URL` is not requested and the environment value configures the database URL
 
-#### Scenario: Blank database URL falls back to DSQL
-- **WHEN** the database URL is missing or blank from both the environment and SSM, and `DSQL_ENDPOINT` is configured
-- **THEN** the handler continues using DSQL
+#### Scenario: Database URL names a DSQL cluster
+- **WHEN** the resolved database URL is `postgresql://<role>@<id>.dsql.<region>.on.aws/postgres`
+- **THEN** the handler connects with an IAM token for that role, using the Lambda execution role's credentials
 
-#### Scenario: No database URL or DSQL endpoint
-- **WHEN** no nonblank database URL is configured through the environment or SSM and `DSQL_ENDPOINT` is unset
+#### Scenario: No database URL
+- **WHEN** no nonblank database URL is configured through the environment or SSM
 - **THEN** the invocation fails with a database configuration error before any source or provider call

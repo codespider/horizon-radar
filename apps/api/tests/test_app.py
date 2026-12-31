@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 import api.app as app_module
 from api.app import app, get_repository
-from api.repository import RankedStory
+from api.repository import RankedStory, Rating
 from api.settings import Settings
 from radar_db import ConfigError
 
@@ -25,13 +25,28 @@ class FakeRepo:
         self.error = error
         self.limits: list[int] = []
         self.min_scores: list[int] = []
+        self.ratings: dict[tuple[str, str], Rating] = {}
 
-    def list_ranked(self, limit: int, min_score: int) -> list[RankedStory]:
+    def list_ratings(self) -> dict[tuple[str, str], Rating]:
+        return self.ratings
+
+    def rate(self, source: str, external_id: str, rating: str, reason: str | None) -> bool:
+        if self.error:
+            raise self.error
+        if not any((s.source, s.external_id) == (source, external_id) for s in self.stories):
+            return False
+        self.ratings[source, external_id] = Rating(rating=rating, reason=reason)
+        return True
+
+    def list_ranked(self, limit: int, min_score: int, include_skipped: bool = True) -> list[RankedStory]:
         self.limits.append(limit)
         self.min_scores.append(min_score)
         if self.error:
             raise self.error
         kept = [s for s in self.stories if s.score >= min_score]
+        if not include_skipped:
+            skipped = {key for key, r in self.ratings.items() if r.rating == "skip"}
+            kept = [s for s in kept if (s.source, s.external_id) not in skipped]
         ranked = sorted(kept, key=lambda s: (s.score, s.scored_at), reverse=True)
         return ranked[:limit]
 
@@ -140,7 +155,8 @@ def test_page_is_html_in_score_order_with_security_headers(client_with):
     assert resp.status_code == 200
     assert resp.headers["content-type"].startswith("text/html")
     assert "default-src 'none'" in resp.headers["content-security-policy"]
-    assert "script-src" not in resp.headers["content-security-policy"]
+    assert "script-src 'self';" in resp.headers["content-security-policy"]
+    assert "unsafe" not in resp.headers["content-security-policy"]
     assert resp.headers["x-content-type-options"] == "nosniff"
     body = resp.text
     assert body.index("Story 90") < body.index("Story 85") < body.index("Story 70")
@@ -162,11 +178,13 @@ def test_page_escapes_hostile_titles(client_with):
     story = _story(90)
     story = story.model_copy(update={"title": "<script>alert(1)</script>", "url": "javascript:alert(1)"})
     body = client_with(FakeRepo([story])).get("/").text
-    assert "<script" not in body and "javascript:" not in body
+    assert body.count("<script") == 1 and "alert(1)</script>" not in body  # only rate.js
+    assert "javascript:" not in body
 
 
 @pytest.mark.parametrize("path,kind", [("/static/radar.css", "text/css"),
-                                       ("/static/vendor/pico.min.css", "text/css")])
+                                       ("/static/vendor/pico.min.css", "text/css"),
+                                       ("/static/rate.js", "text/javascript")])
 def test_stylesheets_are_served(client_with, path, kind):
     resp = client_with(FakeRepo([])).get(path)
     assert resp.status_code == 200
@@ -179,3 +197,76 @@ def test_static_does_not_expose_other_files_or_traverse(client_with):
     assert client.get("/static/missing.css").status_code == 404
     assert client.get("/static/../app.py").status_code == 404
     assert client.get("/static/%2e%2e/app.py").status_code == 404
+
+
+# --- ratings -------------------------------------------------------------------------
+
+def _rate(client: TestClient, score: int, rating: str, query: str = "", **form: str):
+    data = {"source": "hackernews", "external_id": f"id-{score}-0", "rating": rating, **form}
+    return client.post(f"/rate{query}", data=data, follow_redirects=False)
+
+
+def test_rate_stores_and_redirects_to_the_story(client_with):
+    repo = FakeRepo([_story(90)])
+    resp = _rate(client_with(repo), 90, "okay", reason="thin content")
+    assert resp.status_code == 303
+    assert resp.headers["location"] == "/#story-hackernews-id-90-0"
+    assert repo.ratings["hackernews", "id-90-0"] == Rating(rating="okay", reason="thin content")
+
+
+def test_rating_again_replaces_and_bullseye_drops_the_reason(client_with):
+    repo = FakeRepo([_story(90)])
+    client = client_with(repo)
+    _rate(client, 90, "okay")
+    _rate(client, 90, "bullseye", reason="thin content")
+    assert list(repo.ratings.values()) == [Rating(rating="bullseye")]
+
+
+def test_skip_hides_the_story_from_the_page_only(client_with):
+    client = client_with(FakeRepo([_story(90), _story(70)]))
+    resp = _rate(client, 90, "skip", next="story-hackernews-id-70-0")
+    assert resp.headers["location"] == "/#story-hackernews-id-70-0"
+    assert "Story 90" not in client.get("/").text
+    assert "Story 90" in client.get("/?show=all").text
+    assert [s["score"] for s in client.get("/feed").json()] == [90, 70]
+
+
+def test_redirect_keeps_the_view_and_ignores_a_hostile_anchor(client_with):
+    client = client_with(FakeRepo([_story(90)]))
+    resp = _rate(client, 90, "skip", "?limit=10&min_score=20", next="x\r\nSet-Cookie: a=b")
+    assert resp.headers["location"] == "/?limit=10&min_score=20"
+
+
+@pytest.mark.parametrize("form", [{"rating": "great"}, {"rating": "okay", "reason": "nope"},
+                                  {"rating": "okay", "external_id": ""}])
+def test_invalid_rating_is_rejected(client_with, form):
+    repo = FakeRepo([_story(90)])
+    data = {"source": "hackernews", "external_id": "id-90-0", **form}
+    assert client_with(repo).post("/rate", data=data).status_code == 422
+    assert repo.ratings == {}
+
+
+def test_rating_an_unknown_story_is_404(client_with):
+    repo = FakeRepo([])
+    assert _rate(client_with(repo), 90, "skip").status_code == 404
+
+
+def test_oversized_form_is_rejected(client_with):
+    assert client_with(FakeRepo([])).post("/rate", content=b"a" * 5000).status_code == 413
+
+
+def test_rating_database_failure_is_503_without_details(client_with):
+    error = psycopg.OperationalError("connection to 10.1.2.3 failed")
+    resp = _rate(client_with(FakeRepo([_story(90)], error=error)), 90, "skip")
+    assert resp.status_code == 503 and "10.1.2.3" not in resp.text
+
+
+def test_page_shows_controls_current_rating_and_is_not_cached(client_with):
+    repo = FakeRepo([_story(90)])
+    repo.ratings["hackernews", "id-90-0"] = Rating(rating="okay", reason="thin content")
+    resp = client_with(repo).get("/")
+    assert resp.headers["cache-control"] == "no-store"
+    assert "form-action 'self'" in resp.headers["content-security-policy"]
+    assert 'value="okay" aria-pressed="true"' in resp.text
+    assert 'value="bullseye" aria-pressed="false"' in resp.text
+    assert '<option value="thin content" selected>' in resp.text
