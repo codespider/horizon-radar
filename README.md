@@ -12,7 +12,7 @@ for how other languages plug in later.
 ## Layout
 
 ```
-apps/radar/   CLI that scans content sources, scores relevance via free LLM
+apps/radar/   CLI that scans content sources, scores relevance via configured LLM
               providers, stores every scored story in Postgres, and writes
               useful ones to a dated markdown report
 apps/api/     Read-only HTTP API (FastAPI on AWS Lambda) serving the ranked stories
@@ -23,9 +23,16 @@ _docs/        ADRs, design docs, and per-app PRDs
 ## Setup
 
 ```
-cp .env.example .env   # fill in OPENROUTER_API_KEY, NVIDIA_API_KEY
+cp .env.example .env   # fill in at least one provider key to scan
 just sync               # uv sync --locked --all-packages
 ```
+
+By default, scans try **OpenAI → Anthropic (Claude) → NVIDIA → OpenRouter**.
+Set `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `NVIDIA_API_KEY` or `OPENROUTER_API_KEY`
+in `.env` or the environment. A scan needs at least one key and skips providers
+without one. OpenAI and Anthropic calls may incur charges; leave those keys blank
+to keep using NVIDIA and OpenRouter. `feed` does not need an LLM key;
+`list-free-models` needs only `OPENROUTER_API_KEY`.
 
 ## Usage
 
@@ -108,13 +115,13 @@ Both Lambdas have the same commands, `just lambda-build|lambda-smoke|lambda-depl
 
 `DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
 
-Do not set `DATABASE_URL` on the Lambda; it would override DSQL.
+For the API Lambda only, do not set `DATABASE_URL`; it would override DSQL.
 
 Startup checks that `DATABASE_URL` or `DSQL_ENDPOINT` is set (no connection is made). If neither is, every invocation, `/health` included, fails with a configuration error in the logs.
 
 ## Radar scan on a schedule (Lambda)
 
-`radar.lambda_handler.handler` runs one scan per invocation (fetch → skip already-scored → score → store in the database) and returns a small summary, e.g. `{"scored": 2, "attempted": 2, "skipped": 0, "useful": 1, "models_used": [...]}`. It writes no markdown report; the database is the output. Any systemic failure (database missing or unreachable, a missing key, every provider failing on the first story) fails the invocation. One story that cannot be scored does not.
+`radar.lambda_handler.handler` runs one scan per invocation (fetch → skip already-scored → score → store in the database) and returns a small summary, e.g. `{"scored": 2, "attempted": 2, "skipped": 0, "useful": 1, "models_used": [...]}`. It writes no markdown report; the database is the output. Any systemic failure (database missing or unreachable, no key for an enabled provider, every provider failing on the first story) fails the invocation. One story that cannot be scored does not.
 
 Created by hand, once (no IaC):
 
@@ -122,14 +129,14 @@ Created by hand, once (no IaC):
 | --- | --- |
 | Runtime / architecture | `python3.14` / `arm64` (same `LAMBDA_PYTHON` / `LAMBDA_PLATFORM` build variables as the API) |
 | Handler | `radar.lambda_handler.handler` |
-| Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 30 s per call; a timeout is harmless, reruns skip stored stories) |
-| Networking | no VPC (needs the public internet for Hacker News, NVIDIA, OpenRouter and the DSQL endpoint) |
+| Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 60 s per call; a timeout is harmless, reruns skip stored stories) |
+| Networking | no VPC (needs the public internet for Hacker News, the configured providers and the DSQL endpoint) |
 | Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_ingestion`, `DB_SCHEMA=radar`, `RADAR_SSM_PREFIX=/codespider/radar/ingestion` (see below) |
-| Role permission | `dsql:DbConnect` on the cluster ARN, `ssm:GetParameters` on the two parameters below (plus `kms:Decrypt` only if they use a customer-managed key), and basic CloudWatch Logs. The DB role `radar_ingestion` needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `apps/api/sql/role.sql`) |
+| Role permission | `dsql:DbConnect` on the cluster ARN, `ssm:GetParameters` on the parameter names below (plus `kms:Decrypt` only if they use a customer-managed key), and basic CloudWatch Logs. The DB role `radar_ingestion` needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `apps/api/sql/role.sql`) |
 | Async retries | set maximum retry attempts to 0 or 1, so a provider outage is not retried several times |
 | Schedule | an EventBridge Scheduler (or rule) invoking the function once a day with `{}`; it needs its own role with `lambda:InvokeFunction` |
 
-The API keys are read at the start of each invocation from SSM Parameter Store SecureStrings, `$RADAR_SSM_PREFIX/openrouter-api-key` and `$RADAR_SSM_PREFIX/nvidia-api-key`, in one decrypted `GetParameters` call. A key set as an environment variable (`OPENROUTER_API_KEY`, `NVIDIA_API_KEY`) wins over its parameter, which is how local `.env` use works; without `RADAR_SSM_PREFIX` no SSM call is made. A missing parameter or denied access fails the invocation naming the parameter or error code. Keys are never logged or returned. Do not set `DATABASE_URL`; it would override DSQL.
+Lambda reads unset provider keys from SSM Parameter Store SecureStrings in one decrypted `GetParameters` call. When `DATABASE_URL` is unset or blank, it also requests `DATABASE_URL` under `$RADAR_SSM_PREFIX`. The provider parameter names are `openai-api-key`, `anthropic-api-key`, `nvidia-api-key`, and `openrouter-api-key`. Nonblank environment variables take precedence; without `RADAR_SSM_PREFIX`, no SSM call is made. Missing individual parameters are optional, and providers without a key are skipped; a scan fails if none of its configured providers has a key. A nonblank `DATABASE_URL` parameter takes precedence over `DSQL_ENDPOINT`; if the parameter is missing or blank, DSQL remains the fallback. Without either a database URL or DSQL endpoint, the invocation fails before any source or provider call. If SSM denies a request, the invocation fails without printing credentials.
 
 Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
 

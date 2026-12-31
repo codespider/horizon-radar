@@ -1,0 +1,71 @@
+## MODIFIED Requirements
+
+### Requirement: Failures fail the invocation
+When the scan cannot run or fails systemically, the handler SHALL raise an error so the invocation is reported as failed. This covers no database configured, database unreachable, no usable key for a configured provider, a provider or source host outside the egress allowlist, and every provider failing on the first story that needs scoring. A single story that fails to score SHALL NOT fail the invocation.
+
+#### Scenario: Database not configured
+- **WHEN** neither a database URL nor a DSQL endpoint is configured
+- **THEN** the invocation fails before any network call to a source or provider
+
+#### Scenario: Systemic provider failure
+- **WHEN** every candidate model fails on the first story that needs scoring
+- **THEN** the invocation fails
+
+#### Scenario: One flaky story
+- **WHEN** scoring fails for a later story but succeeded earlier
+- **THEN** the invocation succeeds, nothing is stored for that story, and a later run retries it
+
+### Requirement: Dry run validates configuration only
+When the event contains `"dry_run": true`, the handler SHALL check that a database is configured, settings and the prompt file load, and at least one provider in the configured order has a nonblank API key. It SHALL return a dry-run summary without opening a database connection, calling a source or provider, or writing anything, unless the separate database-access check is requested.
+
+#### Scenario: Valid configuration
+- **WHEN** the handler receives `{"dry_run": true}` with a configured database, prompt and only an OpenAI key, with OpenAI in the provider order
+- **THEN** it returns a dry-run summary without making a source, provider or database call
+
+#### Scenario: Missing key
+- **WHEN** the handler receives `{"dry_run": true}` with no keys for providers in the order
+- **THEN** the invocation fails with a configuration error and does not print any key value
+
+### Requirement: API keys can come from SSM Parameter Store
+When `RADAR_SSM_PREFIX` is set, the handler SHALL request provider keys not already set as nonblank environment variables from SecureStrings `<prefix>/openrouter-api-key`, `<prefix>/nvidia-api-key`, `<prefix>/openai-api-key`, and `<prefix>/anthropic-api-key`. It SHALL decrypt requested values in one request before any source, provider or database call. Nonblank environment variables SHALL take precedence. Missing parameters SHALL be optional. No SSM request SHALL be made without a prefix.
+
+#### Scenario: Keys fetched from SSM
+- **WHEN** `RADAR_SSM_PREFIX` is set and none of the keys is an environment variable
+- **THEN** all four parameter names are requested with decryption and the returned keys are used
+
+#### Scenario: Environment variable wins
+- **WHEN** `OPENAI_API_KEY` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
+- **THEN** the OpenAI parameter is not requested
+
+#### Scenario: No prefix, no SSM
+- **WHEN** `RADAR_SSM_PREFIX` is not set
+- **THEN** no SSM request is made
+
+#### Scenario: Individual parameter missing
+- **WHEN** a parameter does not exist but another configured provider has a key
+- **THEN** the missing parameter does not block the invocation
+
+#### Scenario: Parameter missing or unreadable
+- **WHEN** the SSM request is denied
+- **THEN** the invocation fails with the error code and no key value before any source, provider or database call
+
+## ADDED Requirements
+
+### Requirement: Database URL can come from SSM Parameter Store
+When `RADAR_SSM_PREFIX` is set and `DATABASE_URL` is unset or blank, the handler SHALL request `<prefix>/DATABASE_URL` as a decrypted SecureString in the same request as any provider keys. A nonblank environment variable SHALL take precedence. A missing or blank database URL SHALL leave DSQL available as the fallback.
+
+#### Scenario: Database URL fetched from SSM
+- **WHEN** `DATABASE_URL` is unset or blank and `RADAR_SSM_PREFIX` is set
+- **THEN** `<prefix>/DATABASE_URL` is requested in the same decrypted call as any provider keys that need fetching, and its nonblank value configures the database URL
+
+#### Scenario: Database URL environment variable wins
+- **WHEN** `DATABASE_URL` is set to a nonblank value and `RADAR_SSM_PREFIX` is set
+- **THEN** `<prefix>/DATABASE_URL` is not requested and the environment value configures the database URL
+
+#### Scenario: Blank database URL falls back to DSQL
+- **WHEN** the database URL is missing or blank from both the environment and SSM, and `DSQL_ENDPOINT` is configured
+- **THEN** the handler continues using DSQL
+
+#### Scenario: No database URL or DSQL endpoint
+- **WHEN** no nonblank database URL is configured through the environment or SSM and `DSQL_ENDPOINT` is unset
+- **THEN** the invocation fails with a database configuration error before any source or provider call

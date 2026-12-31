@@ -5,7 +5,8 @@ import psycopg
 import typer
 
 from radar.openrouter import OpenRouterClient
-from radar.scan import ScanError, run_scan
+from radar.providers import validate_api_url
+from radar.scan import ScanError, check_scan_config, run_scan
 from radar.settings import Settings, get_settings
 from radar.store import Store
 from radar_db import ConfigError
@@ -35,14 +36,16 @@ def _open_store(settings: Settings) -> Store:
 @app.command()
 def scan() -> None:
     settings = get_settings()
-    store = _open_store(settings)
     try:
-        summary = run_scan(settings, store, report_dir=settings.output_dir)
+        check_scan_config(settings)
+        store = _open_store(settings)
+        try:
+            summary = run_scan(settings, store, report_dir=settings.output_dir)
+        finally:
+            store.close()
     except ScanError as exc:
         typer.secho(str(exc), fg=typer.colors.RED)
-        raise typer.Exit(1)
-    finally:
-        store.close()
+        raise typer.Exit(1) from None
 
     if summary.attempted:
         typer.echo(f"Scored {summary.scored}/{summary.attempted} stories, {summary.useful} useful.")
@@ -89,11 +92,19 @@ def feed(
 @app.command("list-free-models")
 def list_free_models() -> None:
     settings = get_settings()
+    key = settings.provider_key("openrouter")
+    if not key:
+        typer.secho("Set OPENROUTER_API_KEY to list OpenRouter's free models.", fg=typer.colors.RED)
+        raise typer.Exit(1)
+    base_url = settings.llm.openrouter.base_url
+    try:
+        validate_api_url(base_url, "openrouter.ai")
+    except ValueError as exc:
+        typer.secho(str(exc), fg=typer.colors.RED)
+        raise typer.Exit(1) from None
 
-    with httpx.Client(timeout=30) as client:
-        openrouter = OpenRouterClient(
-            client, settings.openrouter_api_key.get_secret_value(), base_url=settings.llm.openrouter.base_url
-        )
+    with httpx.Client(timeout=30, trust_env=False) as client:
+        openrouter = OpenRouterClient(client, key, base_url=base_url)
         for model in openrouter.list_free_models():
             typer.echo(f"{model.id}\tcontext={model.context_length}")
 

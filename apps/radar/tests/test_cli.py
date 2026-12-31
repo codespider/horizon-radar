@@ -16,13 +16,17 @@ from helpers import (
     _mock_hn,
     _settings,
 )
+from pydantic import SecretStr
 from typer.testing import CliRunner
 
 import radar.cli as cli_module
 from radar.cli import app
+from radar.settings import Settings
 from radar.store import Store
 
 runner = CliRunner()
+OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
+ANTHROPIC_CHAT_URL = "https://api.anthropic.com/v1/messages"
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +35,72 @@ def memory_store(monkeypatch):
     repo = FakeStoryRepository()
     monkeypatch.setattr(Store, "open", classmethod(lambda cls, settings: cls(repo)))
     return repo
+
+
+@pytest.fixture
+def direct_settings(tmp_path, monkeypatch):
+    settings = Settings(
+        _env_file=None, openai_api_key="fake", anthropic_api_key="fake",
+        nvidia_api_key="fake", openrouter_api_key="fake", output_dir=tmp_path,
+    )
+    monkeypatch.setattr(cli_module, "get_settings", lambda: settings)
+    return settings
+
+
+@respx.mock
+def test_openai_precedes_all_fallbacks(direct_settings):
+    respx.get(ALGOLIA_URL).respond(json={"hits": [_hit("1", "Story")]})
+    respx.post(OPENAI_CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.exception
+    assert "Models used: openai:gpt-4.1-mini" in result.output
+    assert [call.request.url.host for call in respx.calls] == ["hn.algolia.com", "api.openai.com"]
+
+
+@respx.mock
+def test_scan_retries_openai_and_falls_back_to_claude(direct_settings):
+    respx.get(ALGOLIA_URL).respond(json={"hits": [_hit("1", "Story")]})
+    openai = respx.post(OPENAI_CHAT_URL).respond(429)
+    claude = respx.post(ANTHROPIC_CHAT_URL).respond(json={"content": [
+        {"type": "text", "text": '{"score": 90, "is_useful": true, "reasoning": "relevant"}'},
+    ]})
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.exception
+    assert "Models used: anthropic:claude-haiku-5-5" in result.output
+    assert openai.call_count == 2 and claude.call_count == 1
+
+
+@respx.mock
+def test_blank_or_missing_keys_are_skipped_and_catalog_is_reused(direct_settings):
+    direct_settings.openai_api_key = SecretStr("  ")
+    direct_settings.anthropic_api_key = None
+    direct_settings.nvidia_api_key = None
+    direct_settings.llm.openrouter.models = ["free/model-a:free"]
+    _mock_hn(_hit("1", "First story"), _hit("2", "Second story"))
+    chat = respx.post(CHAT_URL).mock(return_value=_chat(90))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 0, result.exception
+    assert chat.call_count == 2
+    assert sum(str(call.request.url) == MODELS_URL for call in respx.calls) == 1
+
+
+@respx.mock
+def test_no_provider_key_fails_before_database_or_http(direct_settings, monkeypatch):
+    direct_settings.llm.provider_order = ["openai"]
+    direct_settings.openai_api_key = None
+    monkeypatch.setattr(cli_module, "_open_store", lambda settings: pytest.fail("no DB call expected"))
+
+    result = runner.invoke(app, ["scan"])
+
+    assert result.exit_code == 1
+    assert "OPENAI_API_KEY" in result.output
+    assert "fake" not in result.output
 
 @respx.mock
 def test_scan_writes_useful_stories(tmp_path, monkeypatch):

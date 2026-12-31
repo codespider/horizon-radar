@@ -127,9 +127,10 @@ def test_dry_run_fails_when_prompt_is_missing(settings):
 
 
 @respx.mock
-def test_missing_api_key_names_the_setting_and_leaks_no_value(tmp_path, monkeypatch):
+def test_no_eligible_api_key_names_the_setting_and_leaks_no_value(tmp_path, monkeypatch):
+    monkeypatch.delenv("RADAR_SSM_PREFIX", raising=False)
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
-    kwargs = _settings_kwargs(tmp_path)
+    kwargs = _settings_kwargs(tmp_path, providers=["nvidia"])
     del kwargs["nvidia_api_key"]
     kwargs["openrouter_api_key"] = "or-secret-value"
     kwargs["database_url"] = "postgresql://user:db-secret@host/db"
@@ -139,7 +140,7 @@ def test_missing_api_key_names_the_setting_and_leaks_no_value(tmp_path, monkeypa
         lh.handler({"dry_run": True}, None)
 
     message = str(err.value)
-    assert "nvidia_api_key" in message
+    assert "NVIDIA_API_KEY" in message
     assert "or-secret-value" not in message and "db-secret" not in message
 
 
@@ -170,16 +171,23 @@ def test_handler_against_postgres(tmp_path, monkeypatch):
         assert conn.execute("SELECT count(*) FROM ranked_stories").fetchone()[0] == 2
 
 
-# --- API keys from SSM -----------------------------------------------------
+# --- runtime settings from SSM ---------------------------------------------
 
 PREFIX = "/codespider/radar/ingestion"
 OR_PARAM = f"{PREFIX}/openrouter-api-key"
 NV_PARAM = f"{PREFIX}/nvidia-api-key"
+OA_PARAM = f"{PREFIX}/openai-api-key"
+AN_PARAM = f"{PREFIX}/anthropic-api-key"
+DB_PARAM = f"{PREFIX}/DATABASE_URL"
 
 
 class FakeSsm:
     def __init__(self, values=None, error=None):
-        self.values = values if values is not None else {OR_PARAM: "or-ssm-secret", NV_PARAM: "nv-ssm-secret"}
+        self.values = values if values is not None else {
+            OR_PARAM: "or-ssm-secret",
+            NV_PARAM: "nv-ssm-secret",
+            DB_PARAM: "postgresql://db.internal/radar",
+        }
         self.error = error
         self.calls = []
 
@@ -195,6 +203,10 @@ def ssm(tmp_path, monkeypatch):
     """Settings built like production: keys only from init overrides (SSM), none in env."""
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("DSQL_ENDPOINT", raising=False)
     monkeypatch.setenv("RADAR_SSM_PREFIX", PREFIX)
     kwargs = _settings_kwargs(tmp_path)
     del kwargs["openrouter_api_key"], kwargs["nvidia_api_key"]
@@ -203,26 +215,72 @@ def ssm(tmp_path, monkeypatch):
 
     def get_settings(**overrides):
         seen.update(overrides)
-        return Settings(_env_file=None, **kwargs, **overrides)
+        return Settings(_env_file=None, **{**kwargs, **overrides})
 
     monkeypatch.setattr(lh, "get_settings", get_settings)
     fake = FakeSsm()
     monkeypatch.setattr(lh, "_ssm_client", lambda: fake)
     fake.seen = seen
+    fake.settings_kwargs = kwargs
     return fake
 
 
 def test_keys_are_fetched_from_ssm_with_decryption(ssm):
+    ssm.values.update({OA_PARAM: "oa-ssm-secret", AN_PARAM: "an-ssm-secret"})
     assert lh.handler({"dry_run": True}, None) == {"dry_run": True, "ok": True}
-    assert ssm.calls == [([OR_PARAM, NV_PARAM], True)]
-    assert ssm.seen == {"openrouter_api_key": "or-ssm-secret", "nvidia_api_key": "nv-ssm-secret"}
+    assert ssm.calls == [([OR_PARAM, NV_PARAM, OA_PARAM, AN_PARAM, DB_PARAM], True)]
+    assert ssm.seen == {
+        "openrouter_api_key": "or-ssm-secret", "nvidia_api_key": "nv-ssm-secret",
+        "openai_api_key": "oa-ssm-secret", "anthropic_api_key": "an-ssm-secret",
+        "database_url": "postgresql://db.internal/radar",
+    }
 
 
 def test_env_var_wins_over_ssm(ssm, monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "from-env")
+    monkeypatch.setenv("OPENAI_API_KEY", "also-from-env")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://env.internal/radar")
+    ssm.settings_kwargs.pop("database_url")
     lh.handler({"dry_run": True}, None)
-    assert ssm.calls == [([NV_PARAM], True)]
+    assert ssm.calls == [([NV_PARAM, AN_PARAM], True)]
     assert "openrouter_api_key" not in ssm.seen
+    assert "openai_api_key" not in ssm.seen
+    assert "database_url" not in ssm.seen
+    assert lh._load_settings().database_url == "postgresql://env.internal/radar"
+
+
+def test_blank_database_url_env_falls_back_to_ssm(ssm, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "  ")
+    ssm.settings_kwargs.pop("database_url")
+
+    settings = lh._load_settings()
+
+    assert settings.database_url == "postgresql://db.internal/radar"
+    assert DB_PARAM in ssm.calls[0][0]
+    assert ssm.seen["database_url"] == "postgresql://db.internal/radar"
+
+
+@pytest.mark.parametrize("database_value", [None, "   "])
+def test_missing_or_blank_database_url_uses_dsql_when_configured(ssm, monkeypatch, database_value):
+    ssm.settings_kwargs.pop("database_url")
+    ssm.settings_kwargs.pop("dsql_endpoint")
+    ssm.values = {OR_PARAM: "or-ssm-secret"}
+    if database_value is not None:
+        ssm.values[DB_PARAM] = database_value
+    monkeypatch.setenv("DSQL_ENDPOINT", "cluster.dsql.us-east-1.on.aws")
+
+    assert lh.handler({"dry_run": True}, None) == {"dry_run": True, "ok": True}
+
+
+@pytest.mark.parametrize("database_value", [None, "   "])
+def test_missing_or_blank_database_url_without_dsql_fails(ssm, database_value):
+    ssm.settings_kwargs.pop("database_url")
+    ssm.values = {OR_PARAM: "or-ssm-secret"}
+    if database_value is not None:
+        ssm.values[DB_PARAM] = database_value
+
+    with pytest.raises(ScanError, match="Database not configured"):
+        lh.handler({"dry_run": True}, None)
 
 
 def test_no_ssm_call_without_prefix(ssm, monkeypatch):
@@ -236,15 +294,50 @@ def test_no_ssm_call_without_prefix(ssm, monkeypatch):
 def test_trailing_slash_in_prefix_is_tolerated(ssm, monkeypatch):
     monkeypatch.setenv("RADAR_SSM_PREFIX", PREFIX + "/")
     lh.handler({"dry_run": True}, None)
-    assert ssm.calls[0][0] == [OR_PARAM, NV_PARAM]
+    assert ssm.calls[0][0] == [OR_PARAM, NV_PARAM, OA_PARAM, AN_PARAM, DB_PARAM]
 
 
-def test_missing_parameter_fails_naming_it(ssm):
-    ssm.values = {OR_PARAM: "or-ssm-secret"}
+@pytest.mark.parametrize(
+    ("provider", "parameter", "field"),
+    [("openrouter", OR_PARAM, "openrouter_api_key"), ("nvidia", NV_PARAM, "nvidia_api_key")],
+)
+def test_missing_provider_parameters_do_not_block_the_configured_provider(ssm, provider, parameter, field):
+    ssm.settings_kwargs["llm"]["provider_order"] = [provider]
+    ssm.values = {parameter: "provider-ssm-secret"}
+
+    assert lh.handler({"dry_run": True}, None)["ok"] is True
+    assert ssm.seen == {field: "provider-ssm-secret"}
+
+
+@pytest.mark.parametrize(
+    ("provider", "env_var", "parameter", "field"),
+    [
+        ("openrouter", "OPENROUTER_API_KEY", OR_PARAM, "openrouter_api_key"),
+        ("nvidia", "NVIDIA_API_KEY", NV_PARAM, "nvidia_api_key"),
+    ],
+)
+def test_blank_provider_env_var_falls_back_to_ssm(ssm, monkeypatch, provider, env_var, parameter, field):
+    ssm.settings_kwargs["llm"]["provider_order"] = [provider]
+    ssm.values = {parameter: "provider-ssm-secret"}
+    monkeypatch.setenv(env_var, "  ")
+
+    assert lh.handler({"dry_run": True}, None)["ok"] is True
+    assert parameter in ssm.calls[0][0]
+    assert ssm.seen == {field: "provider-ssm-secret"}
+
+
+def test_no_parameters_or_env_keys_fails_cleanly(ssm):
+    ssm.values = {}
     with pytest.raises(ScanError) as err:
         lh.handler({"dry_run": True}, None)
-    assert NV_PARAM in str(err.value)
-    assert "or-ssm-secret" not in str(err.value)
+    assert "OPENROUTER_API_KEY" in str(err.value)
+
+
+@respx.mock
+def test_dry_run_with_only_openai_from_ssm(ssm, monkeypatch):
+    ssm.values = {OA_PARAM: "oa-ssm-secret"}
+    monkeypatch.setattr(lh, "get_settings", lambda **kw: Settings(_env_file=None, database_url="postgresql://x/y", **kw))
+    assert lh.handler({"dry_run": True}, None)["ok"] is True
 
 
 def test_access_denied_fails_with_the_error_code_only(ssm):
@@ -263,7 +356,7 @@ def test_ssm_failure_happens_before_any_http_or_database_call(ssm, monkeypatch):
 
     ssm.error = EndpointConnectionError(endpoint_url="https://ssm.example")
     monkeypatch.setattr(Store, "open", classmethod(lambda cls, s: pytest.fail("no DB call")))
-    with pytest.raises(ScanError, match="Cannot read API keys from SSM"):
+    with pytest.raises(ScanError, match="Cannot read configuration from SSM"):
         lh.handler({}, None)  # respx.mock fails the test on any HTTP call
 
 
