@@ -36,16 +36,16 @@ to keep using NVIDIA and OpenRouter. `feed` does not need an LLM key;
 
 ## Usage
 
-`radar` needs a database: start local Postgres first (`just db-up db-schema`) and set
+`radar` needs a database: start local Postgres first (`just db up migrate`) and set
 `DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar` in `.env`, or point it at Aurora DSQL
 with `DSQL_ENDPOINT` (+ `DSQL_USER`, `DB_SCHEMA`; see the API section). With neither set, `scan`
 and `feed` exit with a configuration error before doing anything else.
 
 ```
-just run-radar scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
-just run-radar feed               # print stored stories above the score threshold (no LLM calls)
-just run-radar feed --threshold 50  # same, with a different threshold (no rescan needed)
-just run-radar list-free-models   # list OpenRouter's current free-tier catalog
+just radar run scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
+just radar run feed               # print stored stories above the score threshold (no LLM calls)
+just radar run feed --threshold 50  # same, with a different threshold (no rescan needed)
+just radar run list-free-models   # list OpenRouter's current free-tier catalog
 ```
 
 Scored stories are stored in the `ranked_stories` table, one row per `(source, external_id)`. Every scored story is kept, including ones under the
@@ -65,32 +65,75 @@ just build    # build distributions for every workspace member
 just clean    # remove build artifacts and the workspace virtualenv
 just security # run all local scans (audit, gitleaks, Ruff, Semgrep, zizmor)
 just ci-checks # reproduce the applicable CI checks locally (not the database tests or Lambda smoke tests)
+just          # list every command (bare `just` never starts anything)
 ```
+
+### Command layout
+
+Each component owns its recipes and can be run from the repo root or from its own directory; both run the same recipe from the repository root.
+
+| From the root | From the component directory | What |
+| --- | --- | --- |
+| `just db up\|down\|migrate\|status\|validate\|seed` | `cd libs/db && just migrate` | local Postgres and Flyway migrations |
+| `just api dev` | `cd apps/api && just dev` | API against local Postgres |
+| `just radar run scan` | `cd apps/radar && just run scan` | the scanner CLI |
+| `just lambda build\|smoke\|deploy [api\|radar\|all]` | (root only) | Lambda packaging and deploys |
+| `just audit\|secrets\|sast\|zizmor\|security\|hooks` | (root only) | security scans |
+
+Bare `just` in the root or any component, and bare `just db|api|radar|lambda`, only list commands. The old names (`db-up`, `db-down`, `db-schema`, `db-seed`, `api-dev`, `run-radar`, `lambda-build`, `lambda-smoke`, `lambda-deploy`) still work and just forward to the commands above (`just/compatibility.just`); CI uses `just lambda-smoke`. `db-schema` now runs the Flyway migration. Layout: `justfile` (workspace recipes, module declarations), `libs/db/justfile`, `apps/*/justfile` (components), `just/lambda.just` (module), `just/security.just` and `just/compatibility.just` (imported).
+
+Deploy settings (`.env.deploy`) are loaded only by the `lambda` commands. Every recipe ignores personal uv config (`UV_CONFIG_FILE=/dev/null`), also when run from a component directory.
 
 ## API (FastAPI on AWS Lambda) — POC
 
-`apps/api` serves the ranked stories from Postgres: `GET /` (an HTML page: Jinja2 templates styled with the vendored [Pico CSS](apps/api/src/api/static/vendor/README.md), light and dark, no JavaScript), `GET /text` (the same list as plain text; this was `GET /` before, so anything that curls `/` for text must use `/text`), `GET /feed` (JSON, `?limit=1..200`, the stable contract for any other frontend), `GET /health`, and `/static/*` (the page's stylesheets, so the Lambda must be reachable at that path behind CloudFront). The list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
+**Ratings.** Pick an optional reason, then press Bullseye, Okay or Skip. Skip hides the story from the page; `/?show=all` brings it back. `/feed`, `/text` and `radar feed` are not affected. There is **no sign-in**: anyone who can open the page can rate, which is acceptable only while there is one user. Behind CloudFront, the behavior for `/rate` must allow `POST` and forward the query string. With Origin Access Control the POST must carry the body's SHA-256 (`x-amz-content-sha256`), which `static/rate.js` adds; a client without it gets a `403`.
 
-### Local (Docker Postgres)
+`apps/api` serves the ranked stories from Postgres: `GET /` (an HTML page: Jinja2 templates styled with the vendored [Pico CSS](apps/api/src/api/static/vendor/README.md), light and dark; each story has Bullseye / Okay / Skip rating buttons), `POST /rate` (stores a rating), `GET /text` (the same list as plain text; this was `GET /` before, so anything that curls `/` for text must use `/text`), `GET /feed` (JSON, `?limit=1..200`, the stable contract for any other frontend), `GET /health`, and `/static/*` (the page's stylesheets, so the Lambda must be reachable at that path behind CloudFront). The list endpoints show only stories with `score >= SCORE_THRESHOLD` (default 50; override per request with `?min_score=0..100`). `radar scan` writes the same table the API reads.
+
+### Local (Podman or Docker Postgres)
 
 ```sh
-just db-up        # Postgres 16 on 127.0.0.1:5433
-just db-schema    # create ranked_stories (re-runnable)
-just db-seed      # dummy stories (re-runnable)
-just api-dev      # http://127.0.0.1:8000/ (page), /text and /feed
+just db up        # Postgres 16 on 127.0.0.1:5433; waits until ready; also creates the radar_test database
+just db migrate   # Flyway: apply the versioned migrations (a second run does nothing)
+just db seed      # dummy stories (re-runnable, explicit, local only)
+just api dev      # http://127.0.0.1:8000/ (page), /text and /feed
+just db down      # stop Postgres; the data volume is kept
 ```
 
-Optional Postgres integration tests: `TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run pytest`.
+**Podman or Docker, one Compose provider.** Every `just db` command goes through `scripts/db-compose`, which picks one Compose provider and one project name (`horizon-radar`), prints the choice, and uses it for every call. Order: `COMPOSE_CMD` if set (for example `podman-compose`, `podman compose` or `docker compose`), else the first available for `CONTAINER_ENGINE` (`podman` or `docker`), else `podman-compose`, `podman compose`, `docker compose`. Different providers name and label containers differently even on the same Podman engine (`horizon-radar_db_1` against `horizon-radar-db-1`), so if containers for this project were made by another provider the command stops before changing anything and names them; use the same provider, or remove those containers yourself. `just lambda smoke` picks Podman if present and Docker otherwise (Docker when `CI` is set); override with `CONTAINER_ENGINE`.
 
-### Aurora DSQL (by hand, no migrations yet)
+**Tests against Postgres.** The destructive fixtures only run against the local, disposable `radar_test` database (created by `just db up`), and refuse remote or DSQL hosts, any other database name, and a database that holds Flyway history:
 
-Run `libs/db/sql/schema.sql`, then (optionally) `apps/api/sql/seed.sql`, in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=require`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction; `schema.sql` is a single statement.
+```sh
+TEST_DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar_test uv run pytest
+```
 
-**Adding `prompt_version` to an existing table:** run `libs/db/sql/migrations/2026-12-18-add-prompt-version.sql` (one nullable column, safe to repeat; on DSQL run it as `admin`, as a single statement, schema-qualified). New databases get the column from `schema.sql`. Old rows stay NULL; new scans store the first 12 hex characters of the prompt's sha256, so scores from different prompts can be told apart.
+A database made before Flyway (from the old `schema.sql`) has no migration history: rebuild it with `just db down`, remove the volume (`podman volume rm horizon-radar_radar-pgdata`, or `docker volume rm`), then `just db up migrate`.
 
-**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then the new `schema.sql` (primary key `(source, external_id)`). Locally: `docker compose down -v` then `just db-up db-schema`.
+### Database migrations (Flyway)
 
-Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories`, and a `radar_ingestion` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).
+Flyway is the only way the schema changes. Migrations are `libs/db/sql/migrations/V<n>__<description>.sql` (V001 creates `ranked_stories`, V002 adds `prompt_version`, V003 creates `story_ratings`), configured in `flyway.toml`. Rules:
+
+- **Applied migrations are immutable.** Change the schema with a new, higher-numbered file; `just db validate` fails on an edited file (checksum) or a badly named one.
+- **One DDL statement per file**, and no foreign keys, sequences, triggers or synchronous secondary indexes, so the same file runs on local Postgres and Aurora DSQL. A new column is nullable without a default.
+- Role grants (`apps/api/sql/role.sql`) and seed data (`apps/api/sql/seed.sql`) are not migrations.
+- `just db status|validate|migrate` default to `local`. `production` must be named, needs `DSQL_ENDPOINT` and `AWS_REGION` plus AWS credentials, and generates a short-lived IAM token that only the Flyway process sees (it is never an argument, a file or output). Clean is disabled; nothing baselines or repairs automatically.
+
+**Install.** `brew install flyway`, plus the Aurora DSQL plugin 3.0.0 (`aurora-dsql-flyway-support-3.0.0.jar`) in `~/.local/share/flyway/plugins/`, linked into Flyway's `libexec/lib/flyway/` directory. Tested pair: Flyway OSS 13.15.0 and plugin 3.0.0. **A Homebrew upgrade of Flyway replaces that directory and removes the link**; check it with `ls -l "$(brew --prefix flyway)/libexec/lib/flyway/" | grep dsql` and re-create it (`ln -s ~/.local/share/flyway/plugins/aurora-dsql-flyway-support-3.0.0.jar "$(brew --prefix flyway)/libexec/lib/flyway/"`) if it is gone. The plugin is not needed for local work.
+
+Adopting the existing production database (comparison, approval, one-time baseline) is a separately approved procedure: see `_docs/runbooks/flyway-production-adoption.md`.
+
+### Aurora DSQL
+
+The schema comes from the Flyway migrations (see Database migrations above): `just db migrate production` once the production database has been adopted (a separately approved step, see the runbook). Until then production is unchanged and was created by hand. Optionally run `apps/api/sql/seed.sql` in the DSQL query editor or with `psql` (host = cluster endpoint, user `admin`, database `postgres`, `sslmode=verify-full`, password = a token from `aws dsql generate-db-connect-admin-auth-token --hostname <endpoint> --region <region>`). DSQL allows one DDL statement per transaction, which is why every migration holds one statement. Migrations against production run one at a time, one person at a time (the plugin runs without an advisory lock).
+
+**Adding ratings to an existing database:** `story_ratings` is migration V003, followed by the `story_ratings` grant in `apps/api/sql/role.sql`; do both before deploying the API.
+
+**`prompt_version`** is migration V002 (one nullable column). Old rows stay NULL; new scans store the first 12 hex characters of the prompt's sha256, so scores from different prompts can be told apart.
+
+**Upgrading from the uuid-keyed table:** DSQL cannot alter a primary key, so run `DROP TABLE radar.ranked_stories` first, then migrate from V001 (primary key `(source, external_id)`). Locally: remove the volume (see above), then `just db up migrate`.
+
+Then, as `admin`, run `apps/api/sql/role.sql` one statement at a time. It gives the `radar_app` role (mapped to the Lambda IAM role) read access to `ranked_stories` and read/write access to `story_ratings`, and a `radar_ingestion` role `SELECT, INSERT, UPDATE` for running `radar scan` against DSQL (or run the scanner as `admin`).
 
 ### Lambda
 
@@ -108,12 +151,12 @@ One-time, by hand, on the existing function:
 Ship a new version (uses your AWS profile/region):
 
 ```sh
-just lambda-deploy api   # builds build/api-lambda.zip, uploads, waits
+just lambda deploy api   # builds build/api-lambda.zip, uploads, waits
 ```
 
-Both Lambdas have the same commands, `just lambda-build|lambda-smoke|lambda-deploy [api|radar|all]` (default `all`). `just lambda-deploy` ships both. Deploys read the function names from a gitignored `.env.deploy` (copy `.env.deploy.example`: `API_LAMBDA_FUNCTION_NAME`, `RADAR_LAMBDA_FUNCTION_NAME`); it is separate from `.env`, so your API keys never reach the recipes or the `aws` CLI. A missing name fails before anything is built or uploaded.
+Both Lambdas have the same commands, `just lambda build|smoke|deploy [api|radar|all]` (default `all`). `just lambda deploy` ships both (the old `lambda-build|lambda-smoke|lambda-deploy` names still work). Deploys read the function names from a gitignored `.env.deploy` (copy `.env.deploy.example`: `API_LAMBDA_FUNCTION_NAME`, `RADAR_LAMBDA_FUNCTION_NAME`); it is separate from `.env`, so your API keys never reach the recipes or the `aws` CLI. A missing name fails before anything is built or uploaded.
 
-`DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` and `GRANT SELECT ON radar.ranked_stories`.
+`DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` `GRANT SELECT ON radar.ranked_stories` and `GRANT SELECT, INSERT, UPDATE ON radar.story_ratings`.
 
 For the API Lambda only, do not set `DATABASE_URL`; it would override DSQL.
 
@@ -141,8 +184,8 @@ Lambda reads unset provider keys from SSM Parameter Store SecureStrings in one d
 Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
 
 ```sh
-just lambda-deploy radar   # builds build/radar-lambda.zip, uploads, waits
-just lambda-smoke radar                                           # optional: run the built zip in the Lambda image (needs Docker)
+just lambda deploy radar   # builds build/radar-lambda.zip, uploads, waits
+just lambda smoke radar                                           # optional: run the built zip in the Lambda image (needs Podman or Docker)
 ```
 
 After deploying, check the function without calling any provider or source:

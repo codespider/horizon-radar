@@ -436,15 +436,8 @@ def test_unreachable_database_fails_without_leaking_details(tmp_path, monkeypatc
 
 @respx.mock
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
-def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch):
-    from pathlib import Path
-
-    import psycopg
-
-    url = os.environ["TEST_DATABASE_URL"]
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS ranked_stories")
-        conn.execute((Path(__file__).parents[3] / "libs/db/sql/schema.sql").read_text())
+def test_scan_end_to_end_against_postgres(tmp_path, monkeypatch, fresh_schema):
+    url = fresh_schema
     monkeypatch.undo()  # use the real Store.open
     settings = _settings(tmp_path)
     settings.database_url = url

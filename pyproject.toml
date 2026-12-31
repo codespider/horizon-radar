@@ -10,3 +10,8 @@ members = [
 [tool.ruff]
 target-version = "py314"
 src = ["apps/radar/src", "apps/api/src", "libs/db/src"]
+
+# Lets any test import the repo-root helper `pgtestdb` and loads the root conftest.py
+# even when a single test file is run.
+[tool.pytest.ini_options]
+pythonpath = ["."]

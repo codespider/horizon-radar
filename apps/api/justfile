@@ -1,0 +1,14 @@
+# API: run locally. `just api dev` from the repo root, or `just dev` from this directory.
+
+set working-directory := "../.."
+
+# Components do not inherit the root's exports when run on their own.
+export UV_CONFIG_FILE := "/dev/null"
+
+# List the commands. Bare `just` never starts a server.
+default:
+    @{{just_executable()}} --justfile {{source_file()}} --list
+
+# Run the API against local Postgres with reload (http://127.0.0.1:8000)
+dev:
+    DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar uv run uvicorn api.app:app --reload

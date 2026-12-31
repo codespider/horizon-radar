@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# The only way `just db` talks to Compose. Resolves ONE Compose provider and ONE project name, prints the
+# choice to stderr, refuses to act when containers for this project were created by a different provider
+# (podman-compose and docker-compose name and label containers differently), then runs:
+#     <provider> -p <project> -f compose.yaml <args...>
+#
+# Provider: COMPOSE_CMD (e.g. "podman-compose", "podman compose", "docker compose") if set; otherwise
+# the first available for CONTAINER_ENGINE (podman: podman-compose, podman compose; docker: docker compose;
+# unset: podman-compose, podman compose, docker compose).
+set -euo pipefail
+
+project="${COMPOSE_PROJECT_NAME:-horizon-radar}"
+cd "$(dirname "$0")/.."
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+resolve() {
+    if [[ -n "${COMPOSE_CMD:-}" ]]; then
+        echo "$COMPOSE_CMD"
+        return
+    fi
+    local candidates
+    case "${CONTAINER_ENGINE:-}" in
+        podman) candidates=("podman-compose" "podman compose") ;;
+        docker) candidates=("docker compose") ;;
+        "") candidates=("podman-compose" "podman compose" "docker compose") ;;
+        *) echo "CONTAINER_ENGINE must be podman or docker (got: $CONTAINER_ENGINE)" >&2; exit 2 ;;
+    esac
+    local c
+    for c in "${candidates[@]}"; do
+        if have "${c%% *}"; then
+            echo "$c"
+            return
+        fi
+    done
+    echo "No Compose provider found (tried: ${candidates[*]}). Install one or set COMPOSE_CMD." >&2
+    exit 1
+}
+
+provider="$(resolve)"
+read -r -a provider_cmd <<<"$provider"
+first="${provider_cmd[0]}"
+have "$first" || { echo "Compose provider not found: $first" >&2; exit 1; }
+
+# Which engine holds the containers, and which provider family names them?
+case "$first" in
+    podman-compose) engine=podman; family=podman-compose ;;
+    podman) engine=podman
+        if "${provider_cmd[@]}" version 2>&1 | grep -qi 'podman-compose'; then family=podman-compose; else family=docker-compose; fi ;;
+    docker) engine=docker; family=docker-compose ;;
+    *) engine="${CONTAINER_ENGINE:-podman}"; family=docker-compose ;;
+esac
+
+# Conflict check: podman-compose containers carry the io.podman.compose.project label, docker-compose ones do not.
+if have "$engine"; then
+    all="$("$engine" ps -a --filter "label=com.docker.compose.project=$project" --format '{{.Names}}' 2>/dev/null || true)"
+    podman_made="$("$engine" ps -a --filter "label=io.podman.compose.project=$project" --format '{{.Names}}' 2>/dev/null || true)"
+    if [[ "$family" == podman-compose ]]; then
+        other="$(comm -23 <(sort <<<"$all") <(sort <<<"$podman_made") | tr '\n' ' ')"
+        other_family=docker-compose
+    else
+        other="$(tr '\n' ' ' <<<"$podman_made")"
+        other_family=podman-compose
+    fi
+    if [[ -n "${other// /}" ]]; then
+        echo "Compose provider conflict: using '$provider' ($family) but container(s) ${other}for project '$project' were created by $other_family." >&2
+        echo "Use the same provider (set COMPOSE_CMD), or remove those containers yourself. Nothing was changed." >&2
+        exit 3
+    fi
+fi
+
+echo "compose: $provider (project $project, engine $engine)" >&2
+exec "${provider_cmd[@]}" -p "$project" -f compose.yaml "$@"

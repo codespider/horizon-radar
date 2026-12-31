@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Print the container engine to use: podman or docker.
+# Order: CONTAINER_ENGINE (explicit) > docker in CI (the runners' engine, unchanged) > podman > docker.
+set -euo pipefail
+
+if [[ -n "${CONTAINER_ENGINE:-}" ]]; then
+    case "$CONTAINER_ENGINE" in
+        podman|docker) echo "$CONTAINER_ENGINE"; exit 0 ;;
+        *) echo "CONTAINER_ENGINE must be podman or docker (got: $CONTAINER_ENGINE)" >&2; exit 2 ;;
+    esac
+fi
+if [[ -n "${CI:-}" ]] && command -v docker >/dev/null 2>&1; then
+    echo docker
+elif command -v podman >/dev/null 2>&1; then
+    echo podman
+elif command -v docker >/dev/null 2>&1; then
+    echo docker
+else
+    echo "No container engine found: install Podman or Docker (or set CONTAINER_ENGINE)" >&2
+    exit 1
+fi

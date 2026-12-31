@@ -1,0 +1,26 @@
+# Flyway is the only way the schema changes. Migrations: libs/db/sql/migrations/V<n>__<name>.sql
+# Run from the repository root through `just db migrate|status|validate [local|production]`.
+# Local is the default. Production must be named; nothing here (or any recipe) baselines or cleans.
+
+[flyway]
+environment = "local"
+locations = ["filesystem:libs/db/sql/migrations"]
+validateMigrationNaming = true
+validateOnMigrate = true
+cleanDisabled = true
+outOfOrder = false
+
+# Local Postgres from compose.yaml (dev-only credentials, bound to 127.0.0.1).
+[environments.local]
+url = "jdbc:postgresql://127.0.0.1:5433/radar"
+user = "radar"
+password = "radar"
+schemas = ["public"]
+
+# Aurora DSQL (database postgres, schema radar). The cluster endpoint comes from DSQL_ENDPOINT and
+# the password from FLYWAY_PASSWORD, a short-lived IAM token that `just db` puts in the Flyway
+# process environment only. Nothing secret is stored here. TLS with certificate and hostname checks.
+[environments.production]
+url = "jdbc:postgresql://${env.DSQL_ENDPOINT}:5432/postgres?sslmode=verify-full"
+user = "admin"
+schemas = ["radar"]

@@ -146,12 +146,8 @@ def test_no_eligible_api_key_names_the_setting_and_leaks_no_value(tmp_path, monk
 
 @respx.mock
 @pytest.mark.skipif(not os.environ.get("TEST_DATABASE_URL"), reason="TEST_DATABASE_URL not set")
-def test_handler_against_postgres(tmp_path, monkeypatch):
-    url = os.environ["TEST_DATABASE_URL"]
-    schema = Path(__file__).parents[3] / "libs" / "db" / "sql" / "schema.sql"
-    with psycopg.connect(url, autocommit=True) as conn:
-        conn.execute("DROP TABLE IF EXISTS ranked_stories")
-        conn.execute(schema.read_text())
+def test_handler_against_postgres(tmp_path, monkeypatch, fresh_schema):
+    url = fresh_schema
     s = _settings(tmp_path)
     s.database_url = url
     monkeypatch.setattr(lh, "get_settings", lambda **kw: s)

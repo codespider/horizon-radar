@@ -8,7 +8,7 @@ import api.app as app_module
 from api.lambda_handler import handler
 from api.settings import Settings
 
-# Shared with `just lambda-smoke`, which sends the same event to the built zip.
+# Shared with `just lambda smoke`, which sends the same event to the built zip.
 EVENT = json.loads((Path(__file__).parent / "events" / "health.json").read_text())
 
 

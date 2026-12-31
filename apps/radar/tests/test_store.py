@@ -1,10 +1,8 @@
 """Store tests run against an in-memory repository always, and against a real
-Postgres too when TEST_DATABASE_URL is set (after `just db-up db-schema`)."""
+Postgres too when TEST_DATABASE_URL is set (after `just db up`; the URL must name the local `radar_test` database)."""
 
 import os
-from pathlib import Path
 
-import psycopg
 import pytest
 from fakes import FakeStoryRepository
 
@@ -13,7 +11,6 @@ from radar.store import Store
 from radar_db import DbSettings, StoryRepository
 
 URL = os.environ.get("TEST_DATABASE_URL")
-SCHEMA = Path(__file__).parents[3] / "libs" / "db" / "sql" / "schema.sql"
 
 
 def _scored(external_id="1", score=90, points=10, title="T", source="hackernews") -> ScoredStory:
@@ -33,9 +30,7 @@ def store(request):
     if request.param == "memory":
         s = Store(FakeStoryRepository())
     else:
-        with psycopg.connect(URL, autocommit=True) as conn:
-            conn.execute("DROP TABLE IF EXISTS ranked_stories")
-            conn.execute(SCHEMA.read_text())
+        request.getfixturevalue("fresh_schema")
         s = Store(StoryRepository.open(DbSettings(database_url=URL)))
     yield s
     s.close()

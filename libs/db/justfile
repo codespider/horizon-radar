@@ -1,0 +1,69 @@
+# Database: local Postgres (Compose) and Flyway migrations. Run from the repo root as `just db <recipe>`,
+# or from this directory as `just <recipe>`; both run the same recipes from the repository root.
+#
+# Compose goes through scripts/db-compose only: one provider, one project name, conflicts refused.
+# Pin it with COMPOSE_CMD ("podman-compose", "podman compose", "docker compose") or CONTAINER_ENGINE.
+# Migrations: libs/db/sql/migrations/V<n>__<name>.sql via flyway.toml; `production` must be named.
+
+set working-directory := "../.."
+
+# Components do not inherit the root's exports when run on their own.
+export UV_CONFIG_FILE := "/dev/null"
+
+# List the commands. Bare `just` never starts containers or touches a database.
+default:
+    @{{just_executable()}} --justfile {{source_file()}} --list
+
+# Start local Postgres, wait until it accepts connections, and make sure the radar_test database exists
+up:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    scripts/db-compose up -d --wait db
+    for _ in $(seq 1 30); do
+        scripts/db-compose exec -T db pg_isready -q -U radar -d radar && break
+        sleep 1
+    done
+    scripts/db-compose exec -T db pg_isready -q -U radar -d radar
+    exists="$(scripts/db-compose exec -T db psql -U radar -d radar -tAc "SELECT 1 FROM pg_database WHERE datname = 'radar_test'")"
+    if [[ "$exists" != 1 ]]; then
+        scripts/db-compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar -c 'CREATE DATABASE radar_test'
+    fi
+    echo "Postgres is ready on 127.0.0.1:5433 (databases: radar, radar_test)"
+
+# Stop local Postgres (data is kept: the volume stays)
+down:
+    scripts/db-compose down
+
+# Apply pending migrations. ENV is local (default) or production; production needs DSQL_ENDPOINT and AWS credentials
+migrate env="local": (_flyway "migrate" env)
+
+# Show applied and pending migrations
+status env="local": (_flyway "info" env)
+
+# Check applied migrations against the files (names, checksums) without changing anything
+validate env="local": (_flyway "validate" env)
+
+# Load dummy ranked stories into the local radar database (never production)
+seed:
+    scripts/db-compose exec -T db psql -v ON_ERROR_STOP=1 -U radar -d radar < apps/api/sql/seed.sql
+
+# Run flyway for one environment. For production the IAM token goes only into the flyway process
+# environment (never an argument, a file or the output). Nothing here baselines, repairs or cleans.
+[private]
+_flyway command env:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{env}}" in
+        local|production) ;;
+        *) echo "Unsupported environment '{{env}}': use local or production" >&2; exit 2 ;;
+    esac
+    command -v flyway >/dev/null || { echo "flyway not found (brew install flyway; see README)" >&2; exit 1; }
+    if [[ "{{env}}" == production ]]; then
+        : "${DSQL_ENDPOINT:?Set DSQL_ENDPOINT to the Aurora DSQL cluster endpoint}"
+        region="${AWS_REGION:-${AWS_DEFAULT_REGION:-}}"
+        [[ -n "$region" ]] || { echo "Set AWS_REGION for the DSQL cluster" >&2; exit 1; }
+        token="$(aws dsql generate-db-connect-admin-auth-token --hostname "$DSQL_ENDPOINT" --region "$region")"
+        FLYWAY_PASSWORD="$token" exec flyway -environment=production {{command}}
+    fi
+    exec env -u FLYWAY_PASSWORD -u FLYWAY_URL -u FLYWAY_USER -u FLYWAY_SCHEMAS -u FLYWAY_ENVIRONMENT \
+        flyway -environment=local {{command}}

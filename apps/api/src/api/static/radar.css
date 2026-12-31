@@ -63,3 +63,12 @@ main.container { max-width: 760px; }
 .foot { margin: .35rem 0 0; font-size: .75rem; opacity: .75; overflow-wrap: anywhere; }
 
 .empty { text-align: center; padding: 3rem 0; color: var(--pico-muted-color); }
+
+.rate { display: flex; flex-wrap: wrap; gap: .5rem; margin: .75rem 0 0; }
+.rate button, .rate select {
+  width: auto;
+  margin: 0;
+  padding: .3rem .75rem;
+  font-size: .85rem;
+}
+.rate select { padding-right: 2.25rem; height: auto; }

@@ -81,7 +81,7 @@ def test_comments_without_a_discussion_link_are_plain_text():
 def test_page_is_self_contained_and_responsive():
     html = render_page([story()], NOW)
     assert 'name="viewport"' in html and 'name="color-scheme" content="light dark"' in html
-    assert "<script" not in html
+    assert html.count("<script") == 1 and '<script src="/static/rate.js" defer></script>' in html
     assert 'href="/static/vendor/pico.min.css"' in html and 'href="/static/radar.css"' in html
 
 
@@ -120,7 +120,7 @@ def test_domain_strips_www_and_ignores_bad_urls():
 def test_markup_in_title_and_reasoning_is_escaped():
     html = render_page([story(title="<script>alert(1)</script>",
                               reasoning="<img src=x onerror=alert(1)>")], NOW)
-    assert "<script" not in html
+    assert html.count("<script") == 1  # only rate.js
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
     assert "<img" not in html and "&lt;img" in html
 
@@ -150,7 +150,7 @@ def test_quotes_in_url_cannot_break_out_of_the_attribute():
 
 def test_every_external_link_carries_noopener_noreferrer():
     html = render_page([story(), story(score=70, external_id="1")], NOW)
-    assert html.count("<a href=") == html.count('rel="noopener noreferrer"') > 0
+    assert html.count('<a href="http') == html.count('rel="noopener noreferrer"') > 0
 
 
 @pytest.mark.parametrize("external_id", ["abc", "123abc", "12 3", "1/../x", "٣٤", "", "1\n2"])
@@ -163,6 +163,6 @@ def test_discussion_link_for_numeric_hn_id():
     assert discussion_url(story(external_id="42")) == "https://news.ycombinator.com/item?id=42"
 
 
-def test_csp_forbids_scripts_and_other_hosts():
+def test_csp_forbids_inline_scripts_and_other_hosts():
     assert "default-src 'none'" in CONTENT_SECURITY_POLICY
-    assert "script-src" not in CONTENT_SECURITY_POLICY and "'unsafe-inline'" not in CONTENT_SECURITY_POLICY
+    assert "script-src 'self';" in CONTENT_SECURITY_POLICY and "'unsafe-inline'" not in CONTENT_SECURITY_POLICY

@@ -31,11 +31,11 @@ jobs:
         env:
           POSTGRES_USER: radar
           POSTGRES_PASSWORD: radar
-          POSTGRES_DB: radar
+          POSTGRES_DB: radar_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U radar -d radar"
+          --health-cmd "pg_isready -U radar -d radar_test"
           --health-interval 2s
           --health-timeout 3s
           --health-retries 20
@@ -66,10 +66,12 @@ jobs:
 
       # REQUIRE_DB_TESTS turns a skipped Postgres test into a failure, so a
       # missing service can never make this step pass by skipping.
+      # REQUIRE_JUST_TESTS does the same for the justfile tests (they run the just installed above).
       - name: Pytest (just test)
         env:
-          TEST_DATABASE_URL: postgresql://radar:radar@localhost:5432/radar
+          TEST_DATABASE_URL: postgresql://radar:radar@localhost:5432/radar_test
           REQUIRE_DB_TESTS: "1"
+          REQUIRE_JUST_TESTS: "1"
         run: just test
 
       - name: Build distributions (just build)

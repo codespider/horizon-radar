@@ -1,21 +1,24 @@
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
+from urllib.parse import parse_qsl, urlencode
 
 import psycopg
-from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from api.page import CONTENT_SECURITY_POLICY, STATIC_DIR, render_page
+from api.page import CONTENT_SECURITY_POLICY, STATIC_DIR, render_page, story_anchor
 from api.repository import FeedRepository, PostgresFeedRepository, RankedStory
 from api.settings import get_settings
-from radar_db import ConfigError, check_configured
+from radar_db import RATINGS, REASONS, ConfigError, check_configured
 
 logger = logging.getLogger("api")
 
+MAX_FORM_BYTES = 4096
 
 
 @asynccontextmanager
@@ -37,18 +40,25 @@ def get_repository() -> FeedRepository:
 Repo = Annotated[FeedRepository, Depends(get_repository)]
 Limit = Annotated[int, Query(ge=1, le=200)]
 MinScore = Annotated[int | None, Query(ge=0, le=100)]
+Show = Literal["all"] | None
 
 
-def _load(repo: FeedRepository, limit: int, min_score: int | None) -> list[RankedStory]:
+def _unavailable(exc: Exception) -> HTTPException:
+    # The detail goes to the private logs only (never the response). The
+    # DSQL token is a connect password and is not part of driver errors.
+    logger.error("database request failed: %s: %s", type(exc).__name__, exc)
+    return HTTPException(status_code=503, detail="Feed temporarily unavailable")
+
+
+def _load(
+    repo: FeedRepository, limit: int, min_score: int | None, include_skipped: bool = True
+) -> list[RankedStory]:
     if min_score is None:
         min_score = get_settings().score_threshold
     try:
-        return repo.list_ranked(limit, min_score)
+        return repo.list_ranked(limit, min_score, include_skipped)
     except (psycopg.Error, ConfigError, OSError) as exc:
-        # The detail goes to the private logs only (never the response). The
-        # DSQL token is a connect password and is not part of driver errors.
-        logger.error("feed query failed: %s: %s", type(exc).__name__, exc)
-        raise HTTPException(status_code=503, detail="Feed temporarily unavailable") from None
+        raise _unavailable(exc) from None
 
 
 def render_text(stories: list[RankedStory]) -> str:
@@ -68,15 +78,83 @@ def render_text(stories: list[RankedStory]) -> str:
 
 
 @app.get("/", response_class=HTMLResponse)
-def ranked_page(repo: Repo, limit: Limit = 50, min_score: MinScore = None) -> HTMLResponse:
-    stories = _load(repo, limit, min_score)
+def ranked_page(
+    repo: Repo, limit: Limit = 50, min_score: MinScore = None, show: Show = None
+) -> HTMLResponse:
+    stories = _load(repo, limit, min_score, include_skipped=show == "all")
+    try:
+        ratings = repo.list_ratings()
+    except (psycopg.Error, ConfigError, OSError) as exc:
+        raise _unavailable(exc) from None
     return HTMLResponse(
-        render_page(stories, datetime.now(UTC)),
+        render_page(
+            stories,
+            datetime.now(UTC),
+            ratings,
+            query=_page_query(limit, min_score, show),
+            show_all=show == "all",
+        ),
         headers={
             "Content-Security-Policy": CONTENT_SECURITY_POLICY,
             "X-Content-Type-Options": "nosniff",
+            # Ratings change the page, so neither the browser nor the CDN may reuse it.
+            "Cache-Control": "no-store",
         },
     )
+
+
+def _page_query(limit: int, min_score: int | None, show: Show) -> str:
+    """The page's own non-default parameters, so rating a story returns to the same view."""
+    params: dict[str, int | str] = {}
+    if limit != 50:
+        params["limit"] = limit
+    if min_score is not None:
+        params["min_score"] = min_score
+    if show:
+        params["show"] = show
+    return urlencode(params)
+
+
+async def _form(request: Request) -> dict[str, str]:
+    """A urlencoded form body, parsed with the stdlib (no multipart dependency)."""
+    body = await request.body()
+    if len(body) > MAX_FORM_BYTES:
+        raise HTTPException(status_code=413, detail="Form too large")
+    return dict(parse_qsl(body.decode("utf-8", errors="replace")))
+
+
+@app.post("/rate")
+def rate_story(
+    repo: Repo,
+    form: Annotated[dict[str, str], Depends(_form)],
+    limit: Limit = 50,
+    min_score: MinScore = None,
+    show: Show = None,
+) -> RedirectResponse:
+    source = form.get("source", "")
+    external_id = form.get("external_id", "")
+    rating = form.get("rating", "")
+    reason = form.get("reason") or None
+    if not source or not external_id or rating not in RATINGS or reason not in (None, *REASONS):
+        raise HTTPException(status_code=422, detail="Invalid rating")
+    if rating == "bullseye":
+        reason = None
+    try:
+        found = repo.rate(source, external_id, rating, reason)
+    except (psycopg.Error, ConfigError, OSError) as exc:
+        raise _unavailable(exc) from None
+    if not found:
+        raise HTTPException(status_code=404, detail="Unknown story")
+
+    # Return to the rated story, or to the one after it when this one is now hidden.
+    anchor = story_anchor(source, external_id)
+    if rating == "skip" and show != "all":
+        anchor = form.get("next", "")
+    query = _page_query(limit, min_score, show)
+    url = "/" + (f"?{query}" if query else "")
+    if re.fullmatch(r"story-[A-Za-z0-9_-]+", anchor):
+        url += f"#{anchor}"
+    return RedirectResponse(url, status_code=303)
 
 
 @app.get("/text", response_class=PlainTextResponse)
