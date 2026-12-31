@@ -145,9 +145,9 @@ One-time, by hand, on the existing function:
 | --- | --- |
 | Runtime / architecture | `python3.14` / `arm64` (override build with `LAMBDA_PYTHON`, `LAMBDA_PLATFORM`, e.g. `x86_64-manylinux_2_28`) |
 | Handler | `api.lambda_handler.handler` |
-| Environment | `DATABASE_URL=postgresql://radar_app@<cluster>.dsql.<region>.on.aws/postgres` |
+| Environment | `RADAR_SSM_PREFIX=/codespider/radar/api` (the Lambda reads the SecureString `<prefix>/DATABASE_URL`, for example `postgresql://radar_app@<cluster>.dsql.<region>.on.aws/postgres`), or set `DATABASE_URL` directly (a nonblank environment variable wins over SSM) |
 | Optional | `SCORE_THRESHOLD` (default 50) |
-| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege; the role named in the URL must be mapped to the IAM role). The `admin` role needs `dsql:DbConnectAdmin` instead |
+| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege; the role named in the URL must be mapped to the IAM role). The `admin` role needs `dsql:DbConnectAdmin` instead. Reading the parameter needs `ssm:GetParameter` on `<prefix>/DATABASE_URL` (plus `kms:Decrypt` only if the SecureString uses a customer-managed key). The value is read once per Lambda container; if the parameter is missing or blank, every invocation fails with the usual "Set DATABASE_URL" configuration error, and an SSM denial names only the AWS error code. |
 | Timeout | 10 s or more |
 
 Ship a new version (uses your AWS profile/region):
