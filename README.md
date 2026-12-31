@@ -38,10 +38,10 @@ to keep using NVIDIA and OpenRouter. `feed` does not need an LLM key;
 
 `radar` needs a database: start local Postgres first (`just db up migrate`) and set
 `DATABASE_URL=postgresql://radar:radar@127.0.0.1:5433/radar` in `.env`, or point it at Aurora DSQL
-with `DSQL_ENDPOINT` (+ `DSQL_USER`, `DB_SCHEMA`; see the API section). With neither set, `scan`
+with a DSQL URL (below). With no `DATABASE_URL`, `scan`
 and `feed` exit with a configuration error before doing anything else.
 
-**Scanning into production (Aurora DSQL):** `radar scan --production` treats `DATABASE_URL` as the cluster and role (`postgresql://radar_ingestion@<cluster>.dsql.<region>.on.aws/postgres`; a password in it is ignored), connects with a short-lived IAM token (`dsql:DbConnect`, or `DbConnectAdmin` for `admin`) over `sslmode=verify-full`, and uses schema `radar` unless `DB_SCHEMA` is set. It prints the target host first. Without the flag the same URL is used as a plain Postgres URL (local). It refuses a URL that is not a DSQL cluster with a role, and the role needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `role.sql`).
+**One setting, `DATABASE_URL`, for every way to run** (local ingestion on local Postgres, local ingestion on Aurora DSQL, the Lambdas on DSQL). A plain URL is Postgres (schema `public`). A URL whose host is a DSQL cluster, `postgresql://<role>@<cluster>.dsql.<region>.on.aws/postgres`, connects with a short-lived IAM token for that role (`dsql:DbConnect`, or `DbConnectAdmin` for `admin`; any password in the URL is ignored), takes the region from the host, and uses schema `radar` (override with `DB_SCHEMA`). `radar scan` prints `PRODUCTION: scanning into Aurora DSQL at <host>` first when the URL is a DSQL cluster. There is no separate flag or `DSQL_ENDPOINT` / `DSQL_USER` setting. Running locally against DSQL also needs your AWS credentials (and `awscrt`, installed with the dev dependencies, if they come from `aws login`).
 
 ```
 just radar run scan               # score new stories, store them, write output/news_YYYY_MM_DD.md
@@ -145,9 +145,9 @@ One-time, by hand, on the existing function:
 | --- | --- |
 | Runtime / architecture | `python3.14` / `arm64` (override build with `LAMBDA_PYTHON`, `LAMBDA_PLATFORM`, e.g. `x86_64-manylinux_2_28`) |
 | Handler | `api.lambda_handler.handler` |
-| Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_app`, `DB_SCHEMA=radar` (`DSQL_REGION` optional; defaults to `AWS_REGION`) |
+| Environment | `DATABASE_URL=postgresql://radar_app@<cluster>.dsql.<region>.on.aws/postgres` |
 | Optional | `SCORE_THRESHOLD` (default 50) |
-| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege). Without `DSQL_USER` the app logs in as `admin` and needs `dsql:DbConnectAdmin` instead |
+| Role permission | `dsql:DbConnect` on the cluster ARN (least privilege; the role named in the URL must be mapped to the IAM role). The `admin` role needs `dsql:DbConnectAdmin` instead |
 | Timeout | 10 s or more |
 
 Ship a new version (uses your AWS profile/region):
@@ -158,11 +158,11 @@ just lambda deploy api   # builds build/api-lambda.zip, uploads, waits
 
 Both Lambdas have the same commands, `just lambda build|smoke|deploy [api|radar|all]` (default `all`). `just lambda deploy` ships both (the old `lambda-build|lambda-smoke|lambda-deploy` names still work). Deploys read the function names from a gitignored `.env.deploy` (copy `.env.deploy.example`: `API_LAMBDA_FUNCTION_NAME`, `RADAR_LAMBDA_FUNCTION_NAME`); it is separate from `.env`, so your API keys never reach the recipes or the `aws` CLI. A missing name fails before anything is built or uploaded.
 
-`DB_SCHEMA` is the schema that holds `ranked_stories` (default `public`, which local Docker uses). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` `GRANT SELECT ON radar.ranked_stories` and `GRANT SELECT, INSERT, UPDATE ON radar.story_ratings`.
+The schema that holds `ranked_stories` is `radar` for a DSQL URL and `public` otherwise (`DB_SCHEMA` overrides). The `radar_app` role also needs `GRANT USAGE ON SCHEMA radar` `GRANT SELECT ON radar.ranked_stories` and `GRANT SELECT, INSERT, UPDATE ON radar.story_ratings`.
 
 For the API Lambda only, do not set `DATABASE_URL`; it would override DSQL.
 
-Startup checks that `DATABASE_URL` or `DSQL_ENDPOINT` is set (no connection is made). If neither is, every invocation, `/health` included, fails with a configuration error in the logs.
+Startup checks that `DATABASE_URL` is set (no connection is made). If it is not, every invocation, `/health` included, fails with a configuration error in the logs.
 
 ## Radar scan on a schedule (Lambda)
 
@@ -176,12 +176,12 @@ Created by hand, once (no IaC):
 | Handler | `radar.lambda_handler.handler` |
 | Memory / timeout | 512 MB / 5–15 min (a story can try several models at up to 60 s per call; a timeout is harmless, reruns skip stored stories) |
 | Networking | no VPC (needs the public internet for Hacker News, the configured providers and the DSQL endpoint) |
-| Environment | `DSQL_ENDPOINT=<cluster>.dsql.<region>.on.aws`, `DSQL_USER=radar_ingestion`, `DB_SCHEMA=radar`, `RADAR_SSM_PREFIX=/codespider/radar/ingestion` (see below) |
+| Environment | `DATABASE_URL=postgresql://radar_ingestion@<cluster>.dsql.<region>.on.aws/postgres`, `RADAR_SSM_PREFIX=/codespider/radar/ingestion` (see below) |
 | Role permission | `dsql:DbConnect` on the cluster ARN, `ssm:GetParameters` on the parameter names below (plus `kms:Decrypt` only if they use a customer-managed key), and basic CloudWatch Logs. The DB role `radar_ingestion` needs `SELECT, INSERT, UPDATE` on `radar.ranked_stories` (see `apps/api/sql/role.sql`) |
 | Async retries | set maximum retry attempts to 0 or 1, so a provider outage is not retried several times |
 | Schedule | an EventBridge Scheduler (or rule) invoking the function once a day with `{}`; it needs its own role with `lambda:InvokeFunction` |
 
-Lambda reads unset provider keys from SSM Parameter Store SecureStrings in one decrypted `GetParameters` call. When `DATABASE_URL` is unset or blank, it also requests `DATABASE_URL` under `$RADAR_SSM_PREFIX`. The provider parameter names are `openai-api-key`, `anthropic-api-key`, `nvidia-api-key`, and `openrouter-api-key`. Nonblank environment variables take precedence; without `RADAR_SSM_PREFIX`, no SSM call is made. Missing individual parameters are optional, and providers without a key are skipped; a scan fails if none of its configured providers has a key. A nonblank `DATABASE_URL` parameter takes precedence over `DSQL_ENDPOINT`; if the parameter is missing or blank, DSQL remains the fallback. Without either a database URL or DSQL endpoint, the invocation fails before any source or provider call. If SSM denies a request, the invocation fails without printing credentials.
+Lambda reads unset provider keys from SSM Parameter Store SecureStrings in one decrypted `GetParameters` call. When `DATABASE_URL` is unset or blank, it also requests `DATABASE_URL` under `$RADAR_SSM_PREFIX`. The provider parameter names are `openai-api-key`, `anthropic-api-key`, `nvidia-api-key`, and `openrouter-api-key`. Nonblank environment variables take precedence; without `RADAR_SSM_PREFIX`, no SSM call is made. Missing individual parameters are optional, and providers without a key are skipped; a scan fails if none of its configured providers has a key. A nonblank `DATABASE_URL` environment variable takes precedence over the SSM parameter. Without a database URL from either place, the invocation fails before any source or provider call. If SSM denies a request, the invocation fails without printing credentials.
 
 Ship a new version (the build bakes `config/settings.toml` and `config/prompt.md` from your checkout into the zip):
 
@@ -193,7 +193,7 @@ just lambda smoke radar                                           # optional: ru
 After deploying, check the function without calling any provider or source:
 
 - `{"dry_run": true}` validates settings, the prompt, the database config and the SSM keys, and returns `{"dry_run": true, "ok": true}`. It never connects to the database.
-- `{"dry_run": true, "check_db": true}` also connects as `DSQL_USER` and verifies it can read, insert into and update `ranked_stories` (using statements that change nothing). It catches a wrong `DSQL_USER`, a missing IAM-to-role mapping or a missing grant, and returns `"db_checked": true`; otherwise it fails naming the database error type.
+- `{"dry_run": true, "check_db": true}` also connects as the role in `DATABASE_URL` and verifies it can read, insert into and update `ranked_stories` (using statements that change nothing). It catches a wrong role, a missing IAM-to-role mapping or a missing grant, and returns `"db_checked": true`; otherwise it fails naming the database error type.
 
 Then invoke it with `{}` once and check the feed through the API.
 

@@ -202,7 +202,6 @@ def ssm(tmp_path, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.delenv("DSQL_ENDPOINT", raising=False)
     monkeypatch.setenv("RADAR_SSM_PREFIX", PREFIX)
     kwargs = _settings_kwargs(tmp_path)
     del kwargs["openrouter_api_key"], kwargs["nvidia_api_key"]
@@ -257,19 +256,7 @@ def test_blank_database_url_env_falls_back_to_ssm(ssm, monkeypatch):
 
 
 @pytest.mark.parametrize("database_value", [None, "   "])
-def test_missing_or_blank_database_url_uses_dsql_when_configured(ssm, monkeypatch, database_value):
-    ssm.settings_kwargs.pop("database_url")
-    ssm.settings_kwargs.pop("dsql_endpoint")
-    ssm.values = {OR_PARAM: "or-ssm-secret"}
-    if database_value is not None:
-        ssm.values[DB_PARAM] = database_value
-    monkeypatch.setenv("DSQL_ENDPOINT", "cluster.dsql.us-east-1.on.aws")
-
-    assert lh.handler({"dry_run": True}, None) == {"dry_run": True, "ok": True}
-
-
-@pytest.mark.parametrize("database_value", [None, "   "])
-def test_missing_or_blank_database_url_without_dsql_fails(ssm, database_value):
+def test_missing_or_blank_database_url_fails(ssm, database_value):
     ssm.settings_kwargs.pop("database_url")
     ssm.values = {OR_PARAM: "or-ssm-secret"}
     if database_value is not None:

@@ -54,7 +54,7 @@ class StoryRepository:
 
     @classmethod
     def open(cls, settings: DbSettings) -> Self:
-        return cls(connect(settings), settings.db_schema)
+        return cls(connect(settings), settings.schema_name)
 
     def close(self) -> None:
         self._conn.close()

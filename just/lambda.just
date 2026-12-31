@@ -81,7 +81,7 @@ _build-api:
     ls -lh build/api-lambda.zip
 
 _smoke-api: _build-api
-    @{{just_executable()}} --justfile {{source_file()}} _lambda-smoke build/api-lambda.zip api.lambda_handler.handler apps/api/tests/events/health.json '{"statusCode": 200, "body": "{\"status\":\"ok\"}"}' -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws
+    @{{just_executable()}} --justfile {{source_file()}} _lambda-smoke build/api-lambda.zip api.lambda_handler.handler apps/api/tests/events/health.json '{"statusCode": 200, "body": "{\"status\":\"ok\"}"}' -e DATABASE_URL=postgresql://radar_dev@smoke.dsql.eu-west-1.on.aws/postgres
 
 # Shared by the smoke recipes: unzip, run in the Lambda image, invoke once, compare the response to the expected JSON subset
 _lambda-smoke zip handler event expect *docker_env:
@@ -133,7 +133,7 @@ _build-radar:
     ls -lh build/radar-lambda.zip
 
 _smoke-radar: _build-radar
-    @{{just_executable()}} --justfile {{source_file()}} _lambda-smoke build/radar-lambda.zip radar.lambda_handler.handler apps/radar/tests/events/dry_run.json '{"dry_run": true, "ok": true}' -e DSQL_ENDPOINT=smoke.dsql.eu-west-1.on.aws -e OPENROUTER_API_KEY=smoke -e NVIDIA_API_KEY=smoke
+    @{{just_executable()}} --justfile {{source_file()}} _lambda-smoke build/radar-lambda.zip radar.lambda_handler.handler apps/radar/tests/events/dry_run.json '{"dry_run": true, "ok": true}' -e DATABASE_URL=postgresql://radar_dev@smoke.dsql.eu-west-1.on.aws/postgres -e OPENROUTER_API_KEY=smoke -e NVIDIA_API_KEY=smoke
 
 _deploy-radar: _build-radar
     @{{just_executable()}} --justfile {{source_file()}} _upload build/radar-lambda.zip "$RADAR_LAMBDA_FUNCTION_NAME"

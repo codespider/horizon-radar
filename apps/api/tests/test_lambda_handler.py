@@ -27,17 +27,17 @@ def test_function_url_health_event(monkeypatch):
     assert json.loads(resp["body"]) == {"status": "ok"}
 
 
-def test_dsql_endpoint_alone_is_enough_and_makes_no_aws_call(monkeypatch):
+def test_a_dsql_database_url_is_enough_and_makes_no_aws_call(monkeypatch):
     monkeypatch.setattr(
         app_module, "get_settings",
-        lambda: Settings(database_url=None, dsql_endpoint="e.dsql.r.on.aws"),
+        lambda: Settings(database_url="postgresql://radar_dev@e.dsql.r.on.aws/postgres"),
     )
     assert handler(EVENT, None)["statusCode"] == 200
 
 
 def test_missing_database_config_fails_startup(monkeypatch):
     monkeypatch.setattr(
-        app_module, "get_settings", lambda: Settings(database_url=None, dsql_endpoint=None)
+        app_module, "get_settings", lambda: Settings(database_url=None)
     )
     with pytest.raises(Exception, match="DATABASE_URL"):
         handler(EVENT, None)
