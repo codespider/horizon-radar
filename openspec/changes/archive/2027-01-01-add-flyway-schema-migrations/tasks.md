@@ -42,6 +42,8 @@ Groups 1–5 are the local phase: they run only on this machine (local Postgres,
 
 ## 6. Production phase (each task needs explicit approval first)
 
+> **Deferred at archive (2027-01-01):** none of 6.1–6.4 was run. Production has not been inspected, trialled or baselined, and the DSQL plugin behaviour is still unverified. The procedure is in `_docs/runbooks/flyway-production-adoption.md`; each step still needs explicit approval. Production `DATABASE_URL` now names the role (for example `radar_dev`) and the recipe validates the host with the application's own check.
+
 Ask which trial target the user wants before 6.2: a disposable DSQL cluster, or an isolated schema in the production cluster. Do not create a schema in production on the assumption that it is harmless.
 
 - [ ] 6.1 With approval: read-only `flyway info` against production with the plugin (token only in the process environment); verify the plugin recognises DSQL and no token, endpoint or password appears in output or `ps`
