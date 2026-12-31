@@ -29,6 +29,7 @@ case "$name" in
   aws) case "$*" in *generate-db-connect*) echo "TOKEN-SECRET-123" ;; esac ;;
   podman|docker)
     case "$*" in
+      "compose version") printf '>>>> Executing external compose provider "docker-compose". Please see podman-compose(1) for how to disable this message. <<<<\nDocker Compose version v5.8.1\n' ;;
       *"ps -a"*"io.podman.compose.project"*) printf '%s' "${STUB_PODMAN_MADE-}" ;;
       *"ps -a"*) printf '%s' "${STUB_ALL_CONTAINERS-}" ;;
     esac ;;
@@ -285,3 +286,13 @@ def test_security_recipes_are_unchanged_from_the_imported_file():
     text = (REPO / "just" / "security.just").read_text()
     assert "version=8.30.1" in text and "uvx ruff@0.17.7 check" in text and "semgrep==1.189.0" in text
     assert "uvx zizmor@1.33.1 --offline ." in text and "uvx pre-commit install" in text
+
+
+def test_podman_compose_wrapper_is_classified_by_its_version_line_not_its_banner(repo):
+    # `podman compose` delegating to docker-compose prints a banner that mentions podman-compose;
+    # it must still count as docker-compose, so a podman-compose container is a conflict.
+    result = run(repo, "db", "up", env={"COMPOSE_CMD": "podman compose", "CONTAINER_ENGINE": "podman",
+                                        "STUB_ALL_CONTAINERS": "horizon-radar_db_1\n",
+                                        "STUB_PODMAN_MADE": "horizon-radar_db_1\n"})
+    assert result.returncode != 0 and "(docker-compose)" in result.stderr
+    assert not [c for c in calls(repo) if c[0] == "podman" and _args(c).startswith("compose -p")]
