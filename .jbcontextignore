@@ -1,0 +1,77 @@
+# Environment and runtime configuration
+.env
+.env.*
+*.env
+.envrc
+.envrc.*
+
+# Credentials and secrets
+credentials
+credentials.*
+secrets
+secrets.*
+.secret
+.secrets/
+credentials/
+secrets/
+*.secret
+*.token
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Authentication configuration
+.netrc
+.npmrc
+.pypirc
+.git-credentials
+.htpasswd
+
+# Cloud and infrastructure credentials
+.aws/
+.azure/
+.kube/
+.ssh/
+.gnupg/
+.gcloud/
+.config/gcloud/
+.docker/config.json
+
+# Terraform / OpenTofu
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+.terraform/
+.terraformrc
+terraform.rc
+
+# Local databases and backups
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+*.bak
+*.backup
+
+# Logs and diagnostic dumps
+*.log
+logs/
+*.har
+*.hprof
+crash-dumps/
+
+# Python local configuration and environments
+.venv/
+venv/
+.direnv/
+
